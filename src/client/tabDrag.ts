@@ -8,6 +8,9 @@ interface TabDragOptions {
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
 const foregroundLandings = new WeakMap<HTMLElement, Animation>()
+const releaseWaitMs = 250
+// Translating a tab can slightly change its measured DOMRect width without a layout change.
+const widthTolerancePx = 0.01
 
 export function sidebarWorkspaceDrop(hit: Element | null): { id: string, element: HTMLElement } | undefined {
   const browser = hit?.closest('[data-slot="sidebar.workspaces"]')
@@ -85,6 +88,7 @@ export function startTabPointerDrag(
   let x = startX
   let y = event.clientY
   let grabbing = false
+  let releaseTimer: ReturnType<typeof setTimeout> | undefined
   let finished = false
   let holding = false
   let previewCleared = false
@@ -108,7 +112,7 @@ export function startTabPointerDrag(
     clientY >= rail.top - 24 && clientY <= rail.bottom + 24
 
   function schedule(): void {
-    if (!frame && grabbing && !finished) frame = requestAnimationFrame(update)
+    if (!frame && grabbing && !finished && releaseTimer === undefined) frame = requestAnimationFrame(update)
   }
 
   function update(time: number, phase: 'frame' | 'lastMove' | 'release' = 'frame'): void {
@@ -121,7 +125,7 @@ export function startTabPointerDrag(
     const first = slots[0]!
     const last = slots[slots.length - 1]!
     // Continue scrolling even when the pointer is held still at an edge.
-    if (phase === 'frame' && maxScroll && overRail(y, rail)) {
+    if (phase === 'frame' && releaseTimer === undefined && maxScroll && overRail(y, rail)) {
       const edge = Math.min(44, rail.width / 4)
       const strength = clamp((x - (rail.right - edge)) / edge, 0, 1)
         - clamp(((rail.left + edge) - x) / edge, 0, 1)
@@ -306,6 +310,7 @@ export function startTabPointerDrag(
   function finish(commit: boolean, animate = true): void {
     if (finished) return
     finished = true
+    clearTimeout(releaseTimer)
     listeners.abort()
     structure.disconnect()
     resize.disconnect()
@@ -345,7 +350,7 @@ export function startTabPointerDrag(
   const structure = new MutationObserver(() => { if (!sameList()) finish(false, false) })
   const resize = new ResizeObserver(() => {
     if (list.clientWidth !== viewportWidth
-      || siblings.some(({ node, width }) => node.getBoundingClientRect().width !== width)) finish(false, false)
+      || siblings.some(({ node, width }) => Math.abs(node.getBoundingClientRect().width - width) > widthTolerancePx)) finish(false, false)
   })
   for (const { node } of siblings) {
     structure.observe(node, { attributes: true, attributeFilter: ['data-tab-workspace', 'data-tab-panel'] })
@@ -355,6 +360,10 @@ export function startTabPointerDrag(
   }
   window.addEventListener('pointermove', move => {
     if (move.pointerId !== pointer) return
+    if (releaseTimer !== undefined) {
+      if (move.buttons) finish(false)
+      return
+    }
     if (!(move.buttons & 1)) return finish(false)
     x = move.clientX
     y = move.clientY
@@ -388,7 +397,20 @@ export function startTabPointerDrag(
   }, capture)
   window.addEventListener('pointercancel', cancel => { if (cancel.pointerId === pointer) finish(false) }, capture)
   window.addEventListener('lostpointercapture', lost => {
-    if (lost.pointerId === pointer && (lost.target === item || lost.target === document)) finish(false)
+    if (lost.pointerId !== pointer || (lost.target !== item && lost.target !== document)) return
+    if (!grabbing || event.pointerType !== 'mouse' || lost.buttons !== 0 || lost.target !== item || !sameList()) {
+      return finish(false)
+    }
+    if (releaseTimer !== undefined) return
+    // The host can deliver loss of capture and a buttonless move just before pointerup.
+    // Keep the preview until pointerup supplies the final drop coordinates.
+    releaseTimer = setTimeout(() => finish(false), releaseWaitMs)
+    window.addEventListener('pointerdown', next => {
+      if (next.pointerId === pointer) finish(false)
+    }, capture)
+    window.addEventListener('gotpointercapture', got => {
+      if (got.pointerId === pointer && got.target !== item) finish(false)
+    }, capture)
   }, capture)
   window.addEventListener('blur', () => finish(false), { signal: listeners.signal })
   document.addEventListener('visibilitychange', () => { if (document.hidden) finish(false) }, capture)

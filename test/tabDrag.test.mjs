@@ -26,11 +26,16 @@ test('legacy sidebar drops get the rendered workspace ID even when labels match'
 
 function dragRail(t, items) {
   let pendingFrame
+  let resize
   const globals = {
     document: new EventTarget(),
     window: new EventTarget(),
     MutationObserver: class { observe() {} disconnect() {} },
-    ResizeObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class {
+      constructor(callback) { resize = callback }
+      observe() {}
+      disconnect() { resize = undefined }
+    },
     requestAnimationFrame: callback => { pendingFrame = callback; return 1 },
     cancelAnimationFrame: () => { pendingFrame = undefined },
     getComputedStyle: () => ({ getPropertyValue: () => '0' }),
@@ -65,13 +70,17 @@ function dragRail(t, items) {
       onStart() {}, onCommit: to => commits.push(to), ...options,
     })
     t.after(stop)
-    function dispatch(type, x) {
-      window.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), {
-        pointerId: 1, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: 20,
-      }))
+    function dispatch(type, x, { target, ...fields } = {}) {
+      const event = Object.assign(new Event(type, { cancelable: true }), {
+        pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: type === 'pointerup' ? 0 : 1,
+        clientX: x, clientY: 20, ...fields,
+      })
+      // Simulate the original DOM target as seen by the listener on window.
+      if (target) Object.defineProperty(event, 'target', { value: target })
+      window.dispatchEvent(event)
     }
     return {
-      commits,
+      commits, dispatch,
       move(x, paint = true) {
         dispatch('pointermove', x)
         if (!paint) return
@@ -82,7 +91,7 @@ function dragRail(t, items) {
       release(x) { dispatch('pointerup', x) },
     }
   }
-  return { items: rail.children, press }
+  return { items: rail.children, press, notifyResize: () => resize?.() }
 }
 
 test('a conversation dragged over another group or outside the rail cancels the drop', t => {
@@ -184,3 +193,85 @@ test('the first slot extends across the workspace heading and its gap', t => {
     assert.deepEqual(drag.commits, [0])
   }
 })
+
+function previewWorkspaceDrop(t) {
+  const { items, press, notifyResize } = dragRail(t, [
+    { dataset: { tabWorkspace: 'W1' }, left: 0 },
+    { dataset: { tabWorkspace: 'W2' }, left: 100 },
+  ])
+  const [source, target] = items
+  target.setAttribute = () => {}
+  target.removeAttribute = () => {}
+  const drops = []
+  const drag = press(0, 50, {
+    workspaceAt: (_x, _y, hit) => hit === target ? { id: 'W2', element: target } : undefined,
+    onWorkspaceCommit: async id => { drops.push(id) },
+  })
+  drag.move(150)
+  assert.equal(source.dataset.dragging, '')
+  const loseCapture = buttons => drag.dispatch('lostpointercapture', 150, { target: source, button: -1, buttons })
+  return { drag, drops, source, target, loseCapture, notifyResize }
+}
+
+for (const [name, widthDelta, expected] of [
+  ['translation rounding preserves the drop', 0.00001525878906, ['W2']],
+  ['a real subpixel resize cancels the drop', 0.125, []],
+]) {
+  test(name, t => {
+    const { drag, drops, source, notifyResize } = previewWorkspaceDrop(t)
+    const rect = source.getBoundingClientRect()
+    source.getBoundingClientRect = () => ({ ...rect, width: rect.width + widthDelta })
+    notifyResize()
+    drag.release(150)
+    assert.deepEqual(drops, expected)
+  })
+}
+
+test('a zero-button capture loss followed by a move and pointerup commits the cross-group drop once', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { drag, drops, source, loseCapture } = previewWorkspaceDrop(t)
+  loseCapture(0)
+  t.mock.timers.tick(8)
+  drag.dispatch('pointermove', 151, { button: -1, buttons: 0 })
+  t.mock.timers.tick(3)
+  drag.dispatch('pointerup', 151, { pointerId: 2 })
+  assert.equal(source.dataset.dragging, '')
+  assert.deepEqual(drops, [])
+  drag.release(151)
+  drag.release(151)
+  assert.deepEqual(drops, ['W2'])
+})
+
+test('a late pointerup outside the drop target discards the preview', t => {
+  const { drag, drops, source, loseCapture } = previewWorkspaceDrop(t)
+  loseCapture(0)
+  drag.release(650)
+  assert.deepEqual(drops, [])
+  assert.equal(source.dataset.dragging, undefined)
+})
+
+test('capture loss while the primary button is held still cancels immediately', t => {
+  const { drag, drops, source, loseCapture } = previewWorkspaceDrop(t)
+  loseCapture(1)
+  assert.equal(source.dataset.dragging, undefined)
+  drag.release(150)
+  assert.deepEqual(drops, [])
+})
+
+for (const [reason, interrupt] of [
+  ['pointercancel', ({ drag }) => drag.dispatch('pointercancel', 150, { buttons: 0 })],
+  ['a fresh press', ({ drag }) => drag.dispatch('pointerdown', 150)],
+  ['capture transfer', ({ drag, target }) => drag.dispatch('gotpointercapture', 150, { target })],
+  ['timeout', (_gesture, t) => t.mock.timers.tick(1000)],
+]) {
+  test(`a pending release cancels on ${reason}`, t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const gesture = previewWorkspaceDrop(t)
+    gesture.loseCapture(0)
+    assert.equal(gesture.source.dataset.dragging, '')
+    interrupt(gesture, t)
+    assert.equal(gesture.source.dataset.dragging, undefined)
+    gesture.drag.release(150)
+    assert.deepEqual(gesture.drops, [])
+  })
+}

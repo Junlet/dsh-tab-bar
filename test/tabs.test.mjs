@@ -1055,6 +1055,33 @@ for (const modern of [false, true]) {
     c.dispose()
   })
 
+  test(version + ' creates in the selected group and expands it when the new tab opens', async () => {
+    const h = projectWindow(modern)
+    const c = mount(h)
+    c.open('chart')
+    c.open('api')
+    c.toggleGroup('board')
+    await c.create('board')
+    assert.deepEqual(h.createCalls, [{ workspaceId: 'board' }])
+    assert.deepEqual(c.getSnapshot().collapsedWorkspaceIds, [])
+    assert.equal(c.getSnapshot().activeId, 'new-1')
+    assert.equal(c.getSnapshot().tabs.find(tab => tab.id === 'new-1').workspaceId, 'board')
+    c.dispose()
+  })
+
+  test(version + ' rejects a removed group without creating in the active workspace', async () => {
+    const h = projectWindow(modern)
+    const c = mount(h)
+    c.open('chart')
+    c.open('api')
+    const work = h.wsList.getSnapshot()
+    h.wsList.set({ ...work, items: work.items.filter(item => item.workspaceId !== 'board') })
+    await assert.rejects(c.create('board'), /workspace/)
+    assert.deepEqual(h.createCalls, [])
+    assert.equal(c.getSnapshot().activeId, 'api')
+    c.dispose()
+  })
+
   test(version + ' starting from an ungrouped session does not inherit its working directory', async () => {
     const h = projectWindow(modern)
     const c = mount(h)
