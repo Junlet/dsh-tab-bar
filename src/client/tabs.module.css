@@ -1,0 +1,696 @@
+.mount {
+  flex: 0 0 auto;
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+  pointer-events: auto;
+}
+
+.strip {
+  --tabs-page: var(--dsw-alias-bg-base, Canvas);
+  --tabs-text: var(--dsw-alias-label-primary, CanvasText);
+  /* In dark mode the sidebar fill alone is nearly the page color; deepen it so the selected tab stands out. */
+  --tabs-frame: light-dark(#f9fafb, color-mix(
+    in srgb, var(--dsw-specific-sidebar-fill, Canvas), var(--dsw-alias-label-primary, CanvasText) 6%
+  ));
+  --tabs-ink: var(--dsw-alias-label-secondary, CanvasText);
+  --tabs-muted: var(--dsw-alias-label-tertiary, GrayText);
+  --tabs-edge: var(--dsw-alias-border-l3, ButtonBorder);
+  --tabs-divider: color-mix(in srgb, var(--tabs-text) 24%, transparent);
+  --tabs-hover: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, currentColor 8%, transparent));
+  --tabs-pressed: var(--dsw-alias-interactive-bg-active, var(--tabs-hover));
+  /* A hovered tab deepens the frame under it; pressing deepens it further. */
+  --tabs-face-hover: color-mix(in srgb, var(--tabs-text) 11%, transparent);
+  --tabs-face-pressed: color-mix(in srgb, var(--tabs-text) 15%, transparent);
+  --tabs-focus: var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, Highlight));
+  --tabs-group-wing: 12px;
+  --tabs-leading-clearance: max(0px, var(--dsh-frame-leading-clearance, 0px));
+  --tabs-strip-height: 42px;
+  --tabs-rail-width: 2px;
+  --tabs-gap: 1px;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: flex-end;
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--tabs-strip-height);
+  padding-inline: var(--tabs-leading-clearance) 8px;
+  background: var(--tabs-frame);
+  color: var(--tabs-ink);
+  font: inherit;
+}
+
+.strip::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset-inline: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--tabs-edge);
+  pointer-events: none;
+}
+
+/* Continue the first rail under the desktop frame clearance while its group is visible. */
+.strip:has(> .list:not([data-overflow-start]) > .groupControls:first-child)::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: 0;
+  width: var(--tabs-leading-clearance);
+  height: var(--tabs-rail-width);
+  background: var(--group-rail);
+  pointer-events: none;
+}
+
+.list {
+  --tabs-list-start: 10px;
+  display: flex;
+  flex: 0 1 auto;
+  align-items: flex-end;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 100%;
+  padding-inline: var(--tabs-list-start) var(--tabs-group-wing);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-app-region: no-drag;
+}
+
+.list:has(> :last-child:not([data-active])) { padding-inline-end: 6px; }
+.list::-webkit-scrollbar, .list:empty { display: none; }
+.list[data-overflow-start] { --tabs-fade-left: transparent; }
+.list[data-overflow-end] { --tabs-fade-right: transparent; }
+.list:is([data-overflow-start], [data-overflow-end]) {
+  mask-image: linear-gradient(to right, var(--tabs-fade-left, black), black 10px, black calc(100% - 10px), var(--tabs-fade-right, black));
+}
+
+/* Both labels are centered in the same bottom-aligned row, including on touch. */
+.groupControls, .item { height: 36px; }
+.groupControls, .strip .tab {
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 1.4;
+}
+
+.item {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  container: dsh-session-tab / inline-size;
+  --tabs-ideal-width: 176px;
+  flex: 0 1 var(--tabs-close-width, var(--tabs-ideal-width));
+  box-sizing: border-box;
+  width: var(--tabs-close-width, var(--tabs-ideal-width));
+  min-width: 88px;
+  user-select: none;
+}
+
+.item + .item { margin-inline-start: var(--tabs-gap); }
+
+.item[data-active] { z-index: 1; color: var(--tabs-text); }
+
+.item[data-settling] { z-index: 2; }
+.item[data-dragging] { z-index: 3; will-change: transform; pointer-events: none; }
+.list[data-reordering], .list[data-reordering] button { cursor: grabbing; }
+:global([data-dsh-tab-workspace-drop]) {
+  outline: 2px solid var(--dsw-alias-state-business-primary, Highlight);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+.item[data-dragging]:not([data-active]) .tab {
+  border-radius: 8px 8px 0 0;
+  background: var(--tabs-page);
+  color: var(--tabs-text);
+  box-shadow: inset 0 0 0 1px var(--tabs-edge);
+}
+.item[data-dragging]::before, .item[data-dragging] + .item::before { visibility: hidden; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .list[data-reordering] > :not([data-dragging]) {
+    transition: transform 140ms cubic-bezier(.2, .7, .2, 1);
+  }
+}
+
+/* Chrome's group colors as they are: the line in the group's line color, the
+   label filled with the group color and lettered in its contrasting ink. */
+.strip, .groupControls, .item {
+  --group-rail: var(--workspace-line, var(--tabs-muted));
+}
+
+.surface {
+  --tab-wing: 8px;
+  --tab-foot-height: 10px;
+  --tab-outline: var(--tabs-edge);
+  --tab-outline-width: 1px;
+  position: absolute;
+  inset: 0 calc(0px - var(--tab-wing));
+  z-index: -1;
+  pointer-events: none;
+}
+
+.item[data-tab-workspace]:not([data-tab-workspace='']) .surface {
+  --tab-wing: var(--tabs-group-wing);
+  --tab-foot-height: 12px;
+  --tab-outline: var(--group-rail);
+  --tab-outline-width: var(--tabs-rail-width);
+}
+.surface svg { position: absolute; z-index: 1; bottom: 0; left: 0; }
+.surface svg:last-child { left: auto; right: 0; transform: scaleX(-1); }
+.surfaceCenter {
+  position: absolute;
+  inset: 0 var(--tab-wing);
+  border-radius: 9px 9px 0 0;
+  background: var(--tabs-page);
+}
+.surfaceCenter::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 var(--tab-foot-height);
+  border: var(--tab-outline-width) solid var(--tab-outline);
+  border-bottom: 0;
+  border-radius: inherit;
+}
+
+/* The rule fills the gap between two resting tabs. */
+.item:not([data-active]) + .item:not([data-active])::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(0px - var(--tabs-gap) / 2 - 0.5px);
+  top: calc(50% - 7px);
+  width: 1px;
+  height: 14px;
+  background: var(--tabs-divider);
+  pointer-events: none;
+}
+
+.strip button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.strip button:focus-visible {
+  outline: 2px solid var(--tabs-focus);
+  outline-offset: -2px;
+}
+
+.groupControls {
+  position: relative;
+  --group-gap: 7px;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  box-sizing: border-box;
+  margin-inline: calc(var(--tabs-group-wing) + 12px) var(--group-gap);
+  color: var(--workspace-ink, var(--tabs-page));
+  font-weight: 500;
+  user-select: none;
+}
+
+.groupControls:first-child { margin-inline-start: 0; }
+.strip .groupHeader {
+  --group-face-inset: 2px;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-auto-flow: column;
+  align-content: center;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  max-inline-size: 96px;
+  min-block-size: 28px;
+  padding: var(--group-face-inset) 7px;
+  border-radius: 6px;
+}
+.groupHeader::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: var(--group-face-inset) 0;
+  border-radius: 6px;
+  background: var(--workspace-color, var(--tabs-muted));
+  pointer-events: none;
+}
+.groupName {
+  min-width: 0;
+  max-inline-size: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.groupCount {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-inline-size: 16px;
+  min-block-size: 16px;
+  padding-inline: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--workspace-color, var(--tabs-muted)) 18%, var(--tabs-page));
+  color: var(--tabs-text);
+  font-size: .85em;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Keep the rail at the strip edge regardless of the label's line height. */
+.groupControls::after, .item[data-tab-workspace]:not([data-tab-workspace=''], [data-active]) .tab::after {
+  content: '';
+  position: absolute;
+  height: var(--tabs-rail-width);
+  background: var(--group-rail);
+  pointer-events: none;
+}
+.groupControls::after {
+  inset-inline: -4px 2px;
+  inset-block-end: 0;
+  border-radius: var(--tabs-rail-width);
+}
+.groupControls:first-child::after {
+  inset-inline-start: calc(0px - var(--tabs-list-start));
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+.groupControls:has(+ .item[data-tab-workspace]:not([data-tab-workspace='']))::after {
+  inset-inline-end: calc(0px - var(--group-gap));
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.item[data-tab-workspace]:not([data-tab-workspace=''], [data-active]) .tab::after {
+  inset-inline: 0;
+  inset-block-end: 0;
+}
+/* Bridge the gap to the previous tab of the group, so the line stays unbroken. */
+.item[data-tab-workspace]:not([data-tab-workspace=''])
+  + .item[data-tab-workspace]:not([data-tab-workspace=''], [data-active]) .tab::after {
+  inset-inline-start: calc(0px - var(--tabs-gap));
+}
+.item:not(:has(+ .item[data-tab-workspace]:not([data-tab-workspace='']))) .tab::after {
+  border-start-end-radius: var(--tabs-rail-width);
+  border-end-end-radius: var(--tabs-rail-width);
+}
+/* Match the active tab's wing at a workspace boundary, leaving 8px between colors. */
+.item:not([data-active]):has(+ .groupControls) .tab::after {
+  inset-inline-end: calc(0px - var(--tabs-group-wing));
+}
+.groupControls:has(+ .groupControls)::after {
+  inset-inline-end: calc(0px - var(--group-gap) - var(--tabs-group-wing));
+}
+.groupControls:has(+ .item:is([data-tab-workspace=''], [data-tab-panel])),
+.item[data-tab-workspace]:not([data-tab-workspace='']):has(+ .item:is([data-tab-workspace=''], [data-tab-panel])) {
+  margin-inline-end: var(--tabs-group-wing);
+}
+
+.strip .tab {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  column-gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding-block: 0;
+  padding-inline: var(--tab-leading-inset, 12px) 31px;
+  border-radius: 8px;
+  text-align: start;
+  font-weight: 400;
+}
+
+.item[data-active] .tab { font-weight: 500; }
+
+.tabCaption {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.strip :is(.close, .refresh) {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.unread {
+  flex: none;
+  pointer-events: none;
+  animation: unread-in 200ms var(--ds-ease-out, ease-out);
+}
+
+@keyframes unread-in {
+  from { opacity: 0; transform: scale(0.4); }
+}
+
+.conversationIcon, .status, .navigationIcon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+.navigationIcon {
+  display: inline-grid;
+  place-items: center;
+}
+
+.navigationIconSeat { display: contents; }
+
+.navigationIcon svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.navigationIcon:has(.navigationIconSeat > svg) > svg { display: none; }
+
+.conversationIcon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.status {
+  overflow: visible;
+  color: var(--dsw-static-deepseek-450, #4d6bfe);
+}
+
+.status circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.statusTrack { opacity: 0.16; }
+
+/* The arc grows and shrinks while it turns, like Chrome's loading throbber. */
+.statusArc {
+  stroke-linecap: round;
+  stroke-dasharray: 6 100;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation:
+    status-spin 1.6s linear infinite,
+    status-sweep 1.2s ease-in-out infinite;
+}
+
+@keyframes status-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes status-sweep {
+  0% { stroke-dasharray: 6 100; stroke-dashoffset: 0; }
+  50% { stroke-dasharray: 56 100; stroke-dashoffset: -16; }
+  100% { stroke-dasharray: 6 100; stroke-dashoffset: -94; }
+}
+
+.strip .close, .strip .refresh, .strip .add, .strip .about {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--tabs-muted);
+}
+
+.strip .close {
+  inset-inline-end: 5px;
+  width: 24px;
+  height: 24px;
+}
+
+.strip .refresh {
+  inset-inline-start: calc(var(--tab-leading-inset, 12px) - 5px);
+  width: 24px;
+  height: 24px;
+  opacity: var(--tab-refresh-opacity, 0);
+  pointer-events: var(--tab-refresh-hit, none);
+}
+
+.item:has(> .refresh) .conversationIcon {
+  opacity: calc(1 - var(--tab-refresh-opacity, 0));
+}
+
+.list:not([data-reordering]) .item:has(> .refresh:is(:focus-visible, [data-refreshing])) {
+  --tab-refresh-opacity: 1;
+  --tab-refresh-hit: auto;
+}
+
+.strip .refresh[data-refreshing] { cursor: progress; }
+.refresh[data-refreshing] svg { animation: status-spin 900ms linear infinite; }
+
+.strip .add, .strip .about {
+  align-self: flex-end;
+  width: 28px;
+  height: 28px;
+  margin-block-end: 4px;
+  border-radius: 12px;
+  color: var(--tabs-ink);
+}
+
+.strip .about {
+  position: relative;
+  inset-inline-end: 4px;
+}
+
+.rightActions {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.rightActions:has(> .update) {
+  padding-inline-start: 10px;
+}
+
+.strip .update {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 28px;
+  margin-block-end: 4px;
+  padding-inline: 8px 10px;
+  border: 1px solid light-dark(#c5d4f4, #3d507c);
+  border-radius: 999px;
+  background: light-dark(#eef3ff, #222f4e);
+  color: light-dark(#2349ae, #bad0ff);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+  text-decoration: none;
+  -webkit-app-region: no-drag;
+}
+
+.strip .update:focus-visible {
+  outline: 2px solid var(--tabs-focus);
+  outline-offset: 1px;
+}
+
+.strip .update:active {
+  border-color: light-dark(#a1b8ea, #637fb8);
+  background: light-dark(#d9e6ff, #344873);
+}
+
+.update svg {
+  display: block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.list:empty + .add { margin-inline-start: 12px; }
+
+.close svg, .refresh svg, .add svg, .about svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.add svg, .about svg { width: 16px; height: 16px; }
+
+/* Portalled to the page body, so it reads the host tokens rather than the strip's. */
+.error {
+  position: fixed;
+  z-index: 1100;
+  max-width: min(480px, calc(100vw - 16px));
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border: 1px solid var(--dsw-alias-border-l3, ButtonBorder);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, Canvas);
+  box-shadow: var(--dsw-shadow-lv3, 0 8px 24px rgb(0 0 0 / 10%));
+  color: var(--dsw-alias-label-primary, CanvasText);
+  pointer-events: none;
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 1.4;
+}
+
+/* Matches the host tooltip bubble. It lives in body: the strip clips and contains its children. */
+.hint {
+  position: fixed;
+  z-index: 1100;
+  width: max-content;
+  max-width: min(50vw, 360px);
+  padding: 3px 7px;
+  border-radius: 8px;
+  background: var(--dsw-alias-tooltip-bg, InfoBackground);
+  color: var(--dsw-static-neutral-bluish-00, InfoText);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  animation: hint-in 150ms var(--ds-ease-in-out, ease-in-out);
+}
+
+@keyframes hint-in {
+  from { opacity: 0; }
+}
+
+.menuAnchor {
+  position: fixed;
+  top: 0;
+  left: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  /* The detached 28px hover face shares its top edge with the active tab.
+     Center all desktop controls on that band, including while the pointer is away. */
+  .groupControls, .strip .tab { padding-block-end: 4px; }
+  .strip :is(.close, .refresh) { top: calc(50% - 2px); }
+  .strip :is(.add, .about, .update) { margin-block-end: 6px; }
+  .item:not([data-active]) + .item:not([data-active])::before { top: calc(50% - 9px); }
+
+  .item:not([data-active])::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 2px 4px 6px;
+    border-radius: 15px;
+    background: var(--tabs-face-hover);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .list:not([data-reordering]) .item:not([data-active], [data-settling]):hover::after { opacity: 1; }
+  .item:has(> .tab:active)::after { background: var(--tabs-face-pressed); }
+  .item:hover::before, .item:hover + .item::before { opacity: 0; }
+
+  .list:not([data-reordering]) .item:hover:has(> .refresh) {
+    --tab-refresh-opacity: 1;
+    --tab-refresh-hit: auto;
+  }
+
+  /* Keep the close target at 24px; its own hover disc is 20px. */
+  .strip :is(.close, .refresh)::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 2px;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+
+  .list:not([data-reordering]) :is(.close, .refresh):hover::before { background: var(--tabs-pressed); }
+  .list:not([data-reordering]) :is(.close, .refresh):active::before { background: var(--dsw-alias-interactive-bg-hover-accent, var(--tabs-pressed)); }
+  .strip .add:hover { background: var(--tabs-hover); }
+  /* A wash of the label's own ink: darker on pale colors, lighter on deep ones. */
+  .strip .groupHeader:hover::before {
+    box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--workspace-ink, currentColor) 14%, transparent);
+  }
+  .strip :is(.add, .about):active { background: var(--tabs-pressed); }
+  .strip :is(.close, .refresh, .add, .about):hover { color: var(--tabs-text); }
+  .strip .about:hover:not(:active) { background: var(--tabs-hover); }
+  .strip .update:hover:not(:active) {
+    border-color: light-dark(#afc3ef, #576fa4);
+    background: light-dark(#e4ecff, #2a3b60);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .item::before, .item::after { transition: opacity var(--ds-transition-duration-fast, 100ms) ease-out; }
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .strip { --tabs-strip-height: 48px; }
+  .strip .groupHeader { --group-face-inset: 6px; min-block-size: 40px; }
+  .groupControls, .item { height: 44px; }
+  .strip .close { width: 32px; height: 32px; inset-inline-end: 0; }
+  .strip :is(.add, .about) { height: 36px; width: 36px; }
+  .strip .update { height: 36px; }
+  .strip .tab { padding-inline-end: 34px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .statusArc { animation: none; stroke-dasharray: 70 100; }
+  .refresh[data-refreshing] svg { animation: none; }
+  .unread { animation: none; }
+  .hint { animation: none; }
+}
+
+@container dsh-session-tab (max-width: 108px) {
+  .strip :is(.tab, .refresh) { --tab-leading-inset: 7px; }
+  .strip .tab { column-gap: 4px; }
+  .tabCaption { gap: 2px; }
+}
+
+@container (max-width: 520px) {
+  .item { --tabs-ideal-width: 150px; min-width: 84px; }
+  .groupName { max-inline-size: 6em; }
+}
+
+@container (max-width: 360px) {
+  .groupName { max-inline-size: 4em; }
+  .strip .update {
+    max-inline-size: 58px;
+    padding-inline: 4px;
+    font-size: 11px;
+    white-space: normal;
+  }
+  .update svg { display: none; }
+  .updateText { text-align: center; }
+}
+
+@media (forced-colors: active) {
+  .strip {
+    --tabs-frame: Canvas;
+    --tabs-page: Canvas;
+    --tabs-edge: ButtonText;
+    --tabs-divider: ButtonBorder;
+    --tabs-focus: Highlight;
+  }
+  .surface, .strip::after, .groupControls::after, .tab::after { forced-color-adjust: none; }
+  .strip, .groupControls, .item { --group-rail: ButtonText; }
+  .groupHeader::before { border: 1px solid ButtonText; }
+  .status { color: Highlight; }
+}
