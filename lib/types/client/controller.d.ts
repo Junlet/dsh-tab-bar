@@ -49,7 +49,7 @@ export interface TabController {
     canMoveBlank(id: string, workspaceId?: string): boolean;
     moveBlank(id: string, workspaceId: string, beforeLanding?: (targetId: string) => void, beforeId?: string | null): Promise<void>;
     toggleGroup(workspaceId: string): void;
-    create(workspaceId?: string): Promise<void>;
+    create(): Promise<void>;
     /** Follow the host's shared read state instead of the window's own record. */
     followStatus(source: SessionStatusSource): () => void;
     dispose(): void;

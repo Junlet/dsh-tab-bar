@@ -22,8 +22,6 @@ const conversationSelector = '[data-slot="main.conversation"] > [data-phase], [d
 
 type StripTab = SessionTab & { readonly panel?: NavigationTab }
 
-type MenuTarget = { kind: 'session', id: string, title: string } | { kind: 'workspace', id: string }
-
 interface WorkspaceLanding {
   readonly previous: ReadonlyMap<Element, number>
   readonly moved: Map<string, number>
@@ -165,7 +163,7 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
   const hintNode = useRef<HTMLSpanElement>(null)
   const hintTimer = useRef<number | undefined>(undefined)
   const [hint, setHint] = useState<{ readonly text: string, readonly anchor: HTMLElement } | null>(null)
-  const [menu, setMenu] = useState<{ target: MenuTarget, anchor: DOMRect, returnFocus: HTMLElement | null } | null>(null)
+  const [menu, setMenu] = useState<{ tabId: string, anchor: DOMRect, returnFocus: HTMLElement | null } | null>(null)
   const menuAnchor = menu?.anchor
   const getMenuAnchor = useCallback(() => menuAnchor ?? null, [menuAnchor])
 
@@ -425,30 +423,24 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
   }
 
   useEffect(() => {
-    if (!menu) return
-    const { target } = menu
-    const exists = target.kind === 'workspace'
-      ? tabs.some(tab => tab.workspaceId === target.id)
-      : tabs.some(tab => tab.id === target.id)
-    if (!exists) setMenu(null)
+    if (menu && !tabs.some(tab => tab.id === menu.tabId)) setMenu(null)
   }, [menu, tabs])
 
-  const openMenu = (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>, target: MenuTarget): void => {
+  const openMenu = (event: MouseEvent<HTMLElement>, id: string, title: string): void => {
     event.preventDefault()
     event.stopPropagation()
     hideHint()
     const native = event.nativeEvent
-    const keyboard = !('clientX' in event) || ('pointerType' in native && native.pointerType === '')
+    const keyboard = 'pointerType' in native && native.pointerType === ''
     const anchor = keyboard ? event.currentTarget.getBoundingClientRect() : new DOMRect(event.clientX, event.clientY, 0, 0)
-    if (target.kind === 'session' && menuBridge.open(target.id, target.title, { x: anchor.left, y: anchor.bottom })) {
+    if (menuBridge.open(id, title, { x: anchor.left, y: anchor.bottom })) {
       setMenu(null)
       return
     }
     const focused = document.activeElement
-    const trigger = target.kind === 'workspace' ? event.currentTarget : tabButtons.current.get(target.id)
     const returnFocus = focused instanceof HTMLElement && focused !== document.body && !strip.current?.contains(focused)
-      && !focused.closest('[role="menu"]') ? focused : trigger
-    setMenu({ target, anchor, returnFocus: returnFocus ?? null })
+      && !focused.closest('[role="menu"]') ? focused : tabButtons.current.get(id)
+    setMenu({ tabId: id, anchor, returnFocus: returnFocus ?? null })
   }
 
   // Escape and a chosen item leave focus inside the closing menu; send it back.
@@ -489,11 +481,11 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
     return () => menuBridge.provide(undefined)
   })
 
-  const create = async (workspaceId?: string): Promise<void> => {
+  const create = async (): Promise<void> => {
     hideHint()
     releaseWidth()
     setError(null)
-    try { await controller.create(workspaceId) } catch { setError('error.create') }
+    try { await controller.create() } catch { setError('error.create') }
   }
 
   const navigate = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
@@ -601,9 +593,7 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
   const focusable = (focusedId !== null && visibleIndices.has(focusedId) ? focusedId : null)
     ?? activeId ?? visibleTabs[0]?.id
   const workspacesById = new Map(workspaces.map(workspace => [workspace.id, workspace]))
-  const menuActions: TabMenuAction[] = menu?.target.kind === 'workspace'
-    ? [{ id: 'create', label: t('tab.create'), run: () => { void create(menu.target.id) } }]
-    : menu ? tabMenuActions(menu.target.id) : []
+  const menuActions = menu ? tabMenuActions(menu.tabId) : []
   const menuItems: MenuItem[] | null = menuActions.length
     ? menuActions.map(({ id, label, disabled }) => ({ id, label, ...(disabled && { disabled }) }))
     : null
@@ -642,7 +632,7 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
         data-tab-panel={tab.panel?.id}
         data-active={active || undefined} data-running={tab.running || undefined} data-unread={tab.unread}
         onMouseDown={event => { if (event.button === 1) event.preventDefault() }}
-        onContextMenu={tab.panel ? undefined : event => openMenu(event, { kind: 'session', id: tab.id, title })}
+        onContextMenu={tab.panel ? undefined : event => openMenu(event, tab.id, title)}
         onAuxClick={event => {
           if (event.button !== 1) return
           event.preventDefault()
@@ -728,12 +718,6 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
               <button className={css.groupHeader} type="button" data-dsh-tab-bar="group"
                 aria-expanded={!isCollapsed} aria-label={action}
                 {...hintProps(t('group.tooltip', { name }))}
-                onContextMenu={event => openMenu(event, { kind: 'workspace', id: workspaceId })}
-                onKeyDown={event => {
-                  if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
-                    openMenu(event, { kind: 'workspace', id: workspaceId })
-                  }
-                }}
                 onClick={() => { releaseWidth(); controller.toggleGroup(workspaceId) }}>
                 <span className={css.groupName}>{name}</span>
                 {isCollapsed && <span className={css.groupCount} data-group-count="">{members.length}</span>}
@@ -747,7 +731,7 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
       {showCreateButton && (
         <button
           ref={createButton} className={css.add} type="button"
-          aria-label={t('tab.create')} data-dsh-tab-bar="new" onClick={() => { void create() }}
+          aria-label={t('tab.create')} data-dsh-tab-bar="new" onClick={create}
           {...hintProps(t('tab.create'))}
         >
           <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11" /></svg>

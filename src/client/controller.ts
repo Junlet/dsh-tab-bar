@@ -55,7 +55,7 @@ export interface TabController {
   canMoveBlank(id: string, workspaceId?: string): boolean
   moveBlank(id: string, workspaceId: string, beforeLanding?: (targetId: string) => void, beforeId?: string | null): Promise<void>
   toggleGroup(workspaceId: string): void
-  create(workspaceId?: string): Promise<void>
+  create(): Promise<void>
   /** Follow the host's shared read state instead of the window's own record. */
   followStatus(source: SessionStatusSource): () => void
   dispose(): void
@@ -788,14 +788,10 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
     sync()
   }
 
-  async function create(workspaceId?: string): Promise<void> {
+  async function create(): Promise<void> {
     if (disposed) return
     const list = sessions.list.getSnapshot()
-    const work = workspaces.list.getSnapshot()
-    if (workspaceId !== undefined && !work.items.some(item => item.workspaceId === workspaceId)) {
-      throw new Error('The selected workspace is no longer available.')
-    }
-    const target = workspaceId ?? defaultWorkspace(currentSession(list, hostActive), list, work)
+    const target = defaultWorkspace(currentSession(list, hostActive), list, workspaces.list.getSnapshot())
     const navigation = layout.beginNavigation()
     const order = ++nextCreation
     pendingCreations++
