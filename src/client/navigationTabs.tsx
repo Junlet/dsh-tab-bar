@@ -16,6 +16,7 @@ export interface NavigationTab {
 }
 
 export interface NavigationTabs {
+  readonly cachedPanelIds: ReadonlySet<string>
   getSnapshot(): readonly NavigationTab[]
   subscribe(listener: () => void): () => void
   observe(id: MainPanelId | null): void
@@ -34,6 +35,7 @@ function readOpenPanels(): string[] {
 
 export function createNavigationTabs(ctx: Context): NavigationTabs {
   let openPanels = readOpenPanels()
+  const cachedPanelIds = new Set(openPanels)
   let observed: MainPanelId | null = null
   let snapshot: readonly NavigationTab[] = []
   const listeners = new Set<() => void>()
@@ -65,6 +67,7 @@ export function createNavigationTabs(ctx: Context): NavigationTabs {
   sync()
 
   return {
+    cachedPanelIds,
     getSnapshot: () => snapshot,
     subscribe(listener) {
       listeners.add(listener)

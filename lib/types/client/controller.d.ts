@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis';
+import type { NavigationTabs } from './navigationTabs.tsx';
 export declare const EMPTY_PANEL_ID = "dsh-tab-bar-empty";
 export interface SessionTab {
     readonly id: string;
@@ -22,6 +23,9 @@ export interface TabWorkspace {
     readonly path: string;
 }
 export interface TabSnapshot {
+    /** Cached sessions waiting for the first grouped display. */
+    readonly restoringTabIds: ReadonlySet<string> | null;
+    readonly restoringPanelIds: ReadonlySet<string> | null;
     readonly tabs: readonly SessionTab[];
     readonly activeId: string | null;
     readonly refreshableId: string | null;
@@ -50,4 +54,4 @@ export interface TabController {
     followStatus(source: SessionStatusSource): () => void;
     dispose(): void;
 }
-export declare function createTabController(ctx: Context): TabController;
+export declare function createTabController(ctx: Context, navigation?: Pick<NavigationTabs, 'cachedPanelIds' | 'getSnapshot' | 'subscribe'>): TabController;

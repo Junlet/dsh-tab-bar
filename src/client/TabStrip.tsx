@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type DOMAttributes, type PointerEvent as ReactPointerEvent, type KeyboardEvent, type MouseEvent } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DOMAttributes, type PointerEvent as ReactPointerEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { Menu, StateDot, Toast, type MenuItem } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -109,9 +109,13 @@ export function TabStrip({ controller, menu, installer, updates, navigation, t, 
   const panelTabs = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot)
   const navigationPage = panelId !== null && panelId !== EMPTY_PANEL_ID
   const activePanel = panelTabs.find(tab => tab.id === panelId)
-  if ((!snapshot.tabs.length && !panelTabs.length) || (navigationPage && !activePanel)) return null
+  const { restoringPanelIds } = snapshot
+  const visiblePanels = useMemo(() => restoringPanelIds
+    ? panelTabs.filter(tab => !restoringPanelIds.has(tab.id))
+    : panelTabs, [panelTabs, restoringPanelIds])
+  if ((!snapshot.restoringTabIds && !snapshot.tabs.length && !panelTabs.length) || (navigationPage && !activePanel)) return null
   return <OpenTabStrip controller={controller} menu={menu} installer={installer} updates={updates}
-    navigation={navigation} t={t} snapshot={snapshot} panelTabs={panelTabs} activePanel={activePanel} />
+    navigation={navigation} t={t} snapshot={snapshot} panelTabs={visiblePanels} activePanel={activePanel} />
 }
 
 function OpenTabStrip({ controller, menu: menuBridge, installer, updates, navigation, t, snapshot, panelTabs, activePanel }:
@@ -120,9 +124,12 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
   const mount = attachment?.seat ?? null
   const availableVersion = useSyncExternalStore(updates.subscribe, updates.getSnapshot)
   const updateLabel = availableVersion ? t('update.details', { version: availableVersion }) : null
-  const { tabs, activeId: sessionId, workspaces, collapsedWorkspaceIds, workspaceColorSlots } = snapshot
+  const { tabs: allTabs, restoringTabIds, workspaces, collapsedWorkspaceIds, workspaceColorSlots } = snapshot
+  const tabs = useMemo(() => restoringTabIds ? allTabs.filter(tab => !restoringTabIds.has(tab.id)) : allTabs, [allTabs, restoringTabIds])
+  const showCreateButton = restoringTabIds === null || tabs.length > 0 || panelTabs.length > 0
+  const sessionId = snapshot.activeId && !restoringTabIds?.has(snapshot.activeId) ? snapshot.activeId : null
   const panelId = (panel: NavigationTab) => 'panel:' + panel.id
-  const activeId = activePanel ? panelId(activePanel) : sessionId
+  const activeId = activePanel ? (panelTabs.includes(activePanel) ? panelId(activePanel) : null) : sessionId
   const displayedPanels: StripTab[] = panelTabs.map(panel => ({
     id: panelId(panel), title: panel.title, running: false, workspaceId: '', panel,
   }))
@@ -448,11 +455,11 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
   }
 
   const tabMenuActions = (id: string): TabMenuAction[] => {
-    const current = controller.getSnapshot().tabs
+    const { tabs: current, restoringTabIds } = controller.getSnapshot()
     const index = current.findIndex(tab => tab.id === id)
     const tab = current[index]
     if (!tab) return []
-    const right = current.slice(index + 1)
+    const right = current.slice(index + 1).filter(tab => !restoringTabIds?.has(tab.id))
     return [
       {
         id: 'close-right', label: t('menu.closeRight'), disabled: !right.length, separatorBefore: true,
@@ -492,7 +499,7 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
       if (!neighbor || neighbor.workspaceId !== tab.workspaceId || Boolean(neighbor.panel) !== Boolean(tab.panel)) return
       pendingFocus.current = tab.id
       if (tab.panel && neighbor.panel) navigation.move(tab.panel.id, neighbor.panel.id)
-      else controller.move(tab.id, tabs.indexOf(neighbor))
+      else controller.move(tab.id, allTabs.indexOf(neighbor))
       return
     }
     if (event.shiftKey) return
@@ -561,15 +568,16 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
       onCommit(toIndex) {
         // The drop animation measures the new DOM order before the next paint.
         if (panel) {
-          const target = navigation.getSnapshot()[toIndex]
+          const target = panelTabs[toIndex]
           if (target) flushSync(() => navigation.move(panel.id, target.id))
           return
         }
         const current = controller.getSnapshot().tabs
-        const target = current.filter(candidate => candidate.workspaceId === tab.workspaceId)[toIndex]
-        if (!target) return
+        const target = tabs.filter(candidate => candidate.workspaceId === tab.workspaceId)[toIndex]
+        const index = target ? current.findIndex(candidate => candidate.id === target.id) : -1
+        if (index < 0) return
         flushSync(() => {
-          controller.move(tab.id, current.indexOf(target))
+          controller.move(tab.id, index)
           open(tab.id)
         })
       },
@@ -716,13 +724,15 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
         })}
         {displayedPanels.map(tab => renderTab(tab, ''))}
       </div>
-      <button
-        ref={createButton} className={css.add} type="button"
-        aria-label={t('tab.create')} data-dsh-tab-bar="new" onClick={create}
-        {...hintProps(t('tab.untitled'))}
-      >
-        <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11" /></svg>
-      </button>
+      {showCreateButton && (
+        <button
+          ref={createButton} className={css.add} type="button"
+          aria-label={t('tab.create')} data-dsh-tab-bar="new" onClick={create}
+          {...hintProps(t('tab.untitled'))}
+        >
+          <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11" /></svg>
+        </button>
+      )}
       <div ref={rightActions} className={css.rightActions}>
         {updateLabel && <a className={css.update} data-dsh-tab-bar="update"
           href={npmPluginUrl} target="_blank" rel="noopener noreferrer"

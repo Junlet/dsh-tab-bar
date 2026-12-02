@@ -5,6 +5,7 @@ export interface NavigationTab {
     readonly title: string;
 }
 export interface NavigationTabs {
+    readonly cachedPanelIds: ReadonlySet<string>;
     getSnapshot(): readonly NavigationTab[];
     subscribe(listener: () => void): () => void;
     observe(id: MainPanelId | null): void;

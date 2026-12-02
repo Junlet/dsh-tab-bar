@@ -1,7 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { NavigationTabs } from './navigationTabs.tsx'
 
 export const EMPTY_PANEL_ID = 'dsh-tab-bar-empty'
 const STORAGE_KEY = 'dsh-tab-bar.window.v1'
+const PANEL_RESTORE_WAIT_MS = 500
+const PANEL_CATALOG_WAIT_LIMIT_MS = 3000
 
 export interface SessionTab {
   readonly id: string
@@ -25,6 +28,9 @@ export interface TabWorkspace {
 }
 
 export interface TabSnapshot {
+  /** Cached sessions waiting for the first grouped display. */
+  readonly restoringTabIds: ReadonlySet<string> | null
+  readonly restoringPanelIds: ReadonlySet<string> | null
   readonly tabs: readonly SessionTab[]
   readonly activeId: string | null
   readonly refreshableId: string | null
@@ -121,6 +127,7 @@ interface SessionRow {
 }
 
 interface SessionList {
+  state?: 'idle' | 'loading' | 'error'
   phase: string
   current?: string
   byId: Record<string, SessionRow>
@@ -135,6 +142,7 @@ interface Workspace {
 }
 
 interface WorkspaceList {
+  state?: 'idle' | 'loading' | 'error'
   items: readonly Workspace[]
   archivedSessionIds: readonly string[]
   phase?: string
@@ -237,7 +245,7 @@ function defaultWorkspace(current: string | null, list: SessionList, work: Works
   return selected
 }
 
-export function createTabController(ctx: Context): TabController {
+export function createTabController(ctx: Context, navigation?: Pick<NavigationTabs, 'cachedPanelIds' | 'getSnapshot' | 'subscribe'>): TabController {
   const host = ctx as unknown as Host
   const { sessions, workspaces, uiWorkspace, layout } = host
   const conversationService = () => ctx.get ? ctx.get('conversation') as Host['conversation'] : host.conversation
@@ -269,8 +277,12 @@ export function createTabController(ctx: Context): TabController {
   const owners = new Map<string, string>()
   const groupOrder = new Map<string, number>()
   let choices: TabWorkspace[] = []
+  let awaitingPanels = navigation?.cachedPanelIds.size ? navigation : undefined
+  let panelTimer: ReturnType<typeof setTimeout> | undefined
   let snapshot: TabSnapshot = {
-    tabs: [], activeId: null, refreshableId: null, workspaces: choices, workspaceColorSlots, collapsedWorkspaceIds,
+    restoringTabIds: ids.length || awaitingPanels ? new Set(ids) : null, tabs: [], activeId: null, refreshableId: null,
+    restoringPanelIds: awaitingPanels?.cachedPanelIds ?? null,
+    workspaces: choices, workspaceColorSlots, collapsedWorkspaceIds,
   }
 
   function indexWorkspaces(items: readonly Workspace[]): void {
@@ -335,12 +347,44 @@ export function createTabController(ctx: Context): TabController {
     }
   }
 
+  function stopPanelWait(): void {
+    awaitingPanels = undefined
+    clearTimeout(panelTimer)
+    clearTimeout(catalogTimer)
+    stopWatchingPanels?.()
+    stopWatchingPanels = undefined
+  }
+
+  function releasePanels(): void {
+    stopPanelWait()
+    sync()
+  }
+
+  function panelsReady(): boolean {
+    if (!awaitingPanels) return true
+    const available = new Set<string>(awaitingPanels.getSnapshot().map(tab => tab.id))
+    if ([...awaitingPanels.cachedPanelIds].every(id => available.has(id))) return true
+    // An optional sidebar entry can be disabled or uninstalled between launches.
+    panelTimer ??= setTimeout(releasePanels, PANEL_RESTORE_WAIT_MS)
+    return false
+  }
+
   function sync(): void {
     if (disposed) return
     const list = sessions.list.getSnapshot()
     const work = workspaces.list.getSnapshot()
     const workspaceReady = work.phase === undefined || work.phase === 'ready'
     const ready = list.phase === 'ready' && workspaceReady
+    // Show restored tabs after their titles and groups can be resolved, or with
+    // the available data if a catalog fails. Reconnects keep the strip visible.
+    const catalogsSettled = (list.phase === 'ready' || list.state === 'error')
+      && (workspaceReady || work.state === 'error')
+    let { restoringTabIds } = snapshot
+    if (restoringTabIds && (!restoringTabIds.size || catalogsSettled) && panelsReady()) {
+      restoringTabIds = null
+      stopPanelWait()
+    }
+    const restoringPanelIds = awaitingPanels?.cachedPanelIds ?? null
     indexWorkspaces(work.items)
     if (workspaceReady && collapsedWorkspaceIds.some(id => !groupOrder.has(id))) {
       collapsedWorkspaceIds = collapsedWorkspaceIds.filter(id => groupOrder.has(id))
@@ -458,11 +502,12 @@ export function createTabController(ctx: Context): TabController {
       return previous?.id === tab.id && previous.title === tab.title && previous.running === tab.running
         && previous.workspaceId === tab.workspaceId && previous.unread === tab.unread
     })
-    if (sameTabs && snapshot.activeId === activeId && snapshot.refreshableId === refreshableId
+    if (sameTabs && snapshot.restoringTabIds === restoringTabIds && snapshot.restoringPanelIds === restoringPanelIds
+      && snapshot.activeId === activeId && snapshot.refreshableId === refreshableId
       && snapshot.workspaces === choices
       && snapshot.collapsedWorkspaceIds === collapsedWorkspaceIds && snapshot.workspaceColorSlots === workspaceColorSlots) return
     snapshot = {
-      tabs: sameTabs ? snapshot.tabs : tabs, activeId, refreshableId, workspaces: choices,
+      restoringTabIds, restoringPanelIds, tabs: sameTabs ? snapshot.tabs : tabs, activeId, refreshableId, workspaces: choices,
       collapsedWorkspaceIds, workspaceColorSlots,
     }
     for (const notify of listeners) notify()
@@ -475,6 +520,9 @@ export function createTabController(ctx: Context): TabController {
   }
 
   const stops = [sessions.list.subscribe(schedule), workspaces.list.subscribe(schedule)]
+  let stopWatchingPanels = awaitingPanels?.subscribe(schedule)
+  // Some hosts leave the session catalog pending while offline. Registered pages can still open.
+  const catalogTimer = awaitingPanels && ids.length ? setTimeout(releasePanels, PANEL_CATALOG_WAIT_LIMIT_MS) : undefined
   if (layout.panelInfo) stops.push(layout.panelInfo.subscribe(schedule))
   if (empty && !restoreSelection) navigate(null)
   sync()
@@ -566,12 +614,13 @@ export function createTabController(ctx: Context): TabController {
   function close(id: string): void {
     if (disposed) return
     sync()
-    const { tabs } = snapshot
+    const { tabs, restoringTabIds } = snapshot
     const index = tabs.findIndex(tab => tab.id === id)
     if (index < 0) return
     if (id === snapshot.activeId || tabs.length === 1) {
       const owner = tabs[index]!.workspaceId
       const neighbors = [...tabs.slice(index + 1), ...tabs.slice(0, index).reverse()]
+        .filter(tab => !restoringTabIds?.has(tab.id))
       const neighbor = neighbors.find(tab => tab.workspaceId === owner)
         ?? neighbors.find(tab => !collapsedWorkspaceIds.includes(tab.workspaceId))
         ?? neighbors[0]
@@ -586,12 +635,12 @@ export function createTabController(ctx: Context): TabController {
   function closeToRight(id: string, sameGroup: boolean): void {
     if (disposed) return
     sync()
-    const { tabs, activeId } = snapshot
+    const { tabs, activeId, restoringTabIds } = snapshot
     const index = tabs.findIndex(tab => tab.id === id)
     if (index < 0) return
     const owner = tabs[index]!.workspaceId
     const closing = new Set(tabs.slice(index + 1)
-      .filter(tab => !sameGroup || tab.workspaceId === owner).map(tab => tab.id))
+      .filter(tab => !restoringTabIds?.has(tab.id) && (!sameGroup || tab.workspaceId === owner)).map(tab => tab.id))
     if (!closing.size) return
     if (activeId !== null && closing.has(activeId)) {
       previousGroupSelection = id
@@ -792,6 +841,7 @@ export function createTabController(ctx: Context): TabController {
     dispose() {
       if (disposed) return
       disposed = true
+      stopPanelWait()
       refreshWatch?.stop()
       refreshWatch = undefined
       for (const stop of stops) stop()

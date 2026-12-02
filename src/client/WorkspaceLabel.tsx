@@ -8,8 +8,8 @@ export function WorkspaceLabel({ sessionId, controller, t }: PropsLocale<'dsh-ta
   sessionId: string
   controller: TabController
 }) {
-  const { activeId, tabs, workspaces } = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
-  if (activeId !== sessionId) return null
+  const { restoringTabIds, activeId, tabs, workspaces } = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  if (activeId !== sessionId || restoringTabIds?.has(sessionId)) return null
   const tab = tabs.find(item => item.id === sessionId)
   if (!tab) return null
   const workspace = workspaces.find(item => item.id === tab.workspaceId)

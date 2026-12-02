@@ -29,7 +29,7 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('main', () => {
     // Register the panel before the controller restores a saved empty view.
     const removeEmptyPanel = ctx.slots.register({ name: 'main', key: EMPTY_PANEL_ID, locale: NS }, EmptyPanel)
-    const controller = createTabController(ctx)
+    const controller = createTabController(ctx, navigation)
     const status = ctx.inject(['uiSession'], inner => {
       // Early 0.2 exposes the table directly. Later hosts manage it as a separate service.
       const follow = (owner: Context, source: SessionStatusSource): void => {

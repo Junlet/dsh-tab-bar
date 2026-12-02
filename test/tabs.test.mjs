@@ -82,8 +82,8 @@ function host(modern, initial = ['a', 'b', 'c'], items = [workspace('project', i
   }
 }
 
-function mount(h) {
-  const c = createTabController(h.ctx)
+function mount(h, navigation) {
+  const c = createTabController(h.ctx, navigation)
   const report = () => c.observePanel(h.panel.getSnapshot().activePanelId)
   const off = h.panel.subscribe(report)
   report()
@@ -806,6 +806,229 @@ function projectWindow(modern) {
   h.row('loose', { cwd: '/separate-checkout' })
   return h
 }
+
+for (const firstFeed of ['sessions', 'workspaces']) {
+  test('publishes cached tabs already grouped after ' + firstFeed + ' load first', async () => {
+    const h = projectWindow(firstFeed === 'sessions')
+    const key = 'dsh-tab-bar.window.v1'
+    const cached = { ids: ['chart', 'loose', 'api', 'home'], collapsedWorkspaceIds: ['site'] }
+    h.data.set(key, JSON.stringify(cached))
+    const sessions = h.list.getSnapshot()
+    const workspaces = h.wsList.getSnapshot()
+    h.list.set({ ...sessions, phase: 'pending', byId: {} })
+    h.wsList.set({ ...workspaces, phase: 'pending', items: [] })
+    const c = mount(h)
+    assert.deepEqual([...c.getSnapshot().restoringTabIds], cached.ids)
+    if (firstFeed === 'sessions') h.list.set(sessions)
+    else h.wsList.set(workspaces)
+    await flush()
+    assert.deepEqual([...c.getSnapshot().restoringTabIds], cached.ids)
+    assert.deepEqual(JSON.parse(h.data.get(key)), { ...cached, empty: false })
+
+    const displayed = []
+    c.subscribe(() => {
+      const { restoringTabIds, tabs, collapsedWorkspaceIds } = c.getSnapshot()
+      if (!restoringTabIds) displayed.push({ tabs: tabs.map(tab => [tab.id, tab.workspaceId]), collapsedWorkspaceIds })
+    })
+    if (firstFeed === 'sessions') h.wsList.set(workspaces)
+    else h.list.set(sessions)
+    await flush()
+    assert.deepEqual(displayed, [{
+      tabs: [['api', 'site'], ['home', 'site'], ['chart', 'board'], ['loose', '']],
+      collapsedWorkspaceIds: ['site'],
+    }])
+    c.dispose()
+  })
+}
+
+function cachedNavigation(...panelIds) {
+  return { ...store([]), cachedPanelIds: new Set(panelIds) }
+}
+
+test('reveals cached sessions and panels as soon as the last cached panel registers', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = projectWindow(true)
+  h.data.set('dsh-tab-bar.window.v1', JSON.stringify({ ids: ['chart'] }))
+  const navigation = cachedNavigation('settings', 'plugins')
+  const c = mount(h, navigation)
+  t.after(() => c.dispose())
+  const settings = { id: 'settings', title: 'Settings' }
+  const plugins = { id: 'plugins', title: 'Plugins' }
+  const reports = []
+  c.subscribe(() => {
+    if (c.getSnapshot().restoringTabIds === null) reports.push(ids(c))
+  })
+  navigation.set([settings, { id: 'other', title: 'Other' }])
+  t.mock.timers.tick(499)
+  await flush()
+  assert.deepEqual(c.getSnapshot().restoringTabIds, new Set(['chart']))
+  assert.deepEqual(reports, [])
+  navigation.set([settings, plugins])
+  await flush()
+  assert.equal(c.getSnapshot().restoringTabIds, null)
+  assert.deepEqual(reports, [['chart']])
+})
+
+test('panels registering first still wait for both session catalogs', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = projectWindow(true)
+  h.data.set('dsh-tab-bar.window.v1', JSON.stringify({ ids: ['chart'] }))
+  const sessions = h.list.getSnapshot()
+  const workspaces = h.wsList.getSnapshot()
+  h.list.set({ ...sessions, phase: 'pending', byId: {} })
+  h.wsList.set({ ...workspaces, phase: 'pending', items: [] })
+  const navigation = cachedNavigation('plugins')
+  const c = mount(h, navigation)
+  t.after(() => c.dispose())
+  navigation.set([{ id: 'plugins', title: 'Plugins' }])
+  h.wsList.set(workspaces)
+  await flush()
+  t.mock.timers.tick(1000)
+  await flush()
+  assert.deepEqual(c.getSnapshot().restoringTabIds, new Set(['chart']))
+  h.list.set(sessions)
+  await flush()
+  assert.equal(c.getSnapshot().restoringTabIds, null)
+  assert.deepEqual(c.getSnapshot().tabs.map(tab => [tab.id, tab.workspaceId]), [['chart', 'board']])
+})
+
+test('a missing panel has one 500 ms grace period starting when both catalogs settle', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = projectWindow(true)
+  h.data.set('dsh-tab-bar.window.v1', JSON.stringify({ ids: ['chart'] }))
+  const workspaces = h.wsList.getSnapshot()
+  h.wsList.set({ ...workspaces, phase: 'pending', items: [] })
+  const navigation = cachedNavigation('settings', 'plugins')
+  const c = mount(h, navigation)
+  t.after(() => c.dispose())
+  t.mock.timers.tick(1000)
+  await flush()
+  h.wsList.set(workspaces)
+  await flush()
+  t.mock.timers.tick(400)
+  navigation.set([{ id: 'settings', title: 'Settings' }])
+  await flush()
+  t.mock.timers.tick(99)
+  await flush()
+  assert.deepEqual(c.getSnapshot().restoringTabIds, new Set(['chart']))
+  t.mock.timers.tick(1)
+  await flush()
+  assert.equal(c.getSnapshot().restoringTabIds, null)
+  assert.deepEqual(ids(c), ['chart'])
+  navigation.set([...navigation.getSnapshot(), { id: 'plugins', title: 'Plugins' }])
+  await flush()
+  assert.equal(c.getSnapshot().restoringTabIds, null)
+})
+
+for (const panelArrives of [true, false]) {
+  test('panel-only cache opens without session catalogs on ' + (panelArrives ? 'registration' : 'timeout'), async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const h = host(true, [])
+    h.list.set({ phase: 'pending', byId: {} })
+    h.wsList.set({ phase: 'pending', items: [], archivedSessionIds: [] })
+    const navigation = cachedNavigation('plugins')
+    const c = mount(h, navigation)
+    t.after(() => c.dispose())
+    t.mock.timers.tick(499)
+    await flush()
+    assert.deepEqual(c.getSnapshot().restoringTabIds, new Set())
+    if (panelArrives) navigation.set([{ id: 'plugins', title: 'Plugins' }])
+    else t.mock.timers.tick(1)
+    await flush()
+    assert.equal(c.getSnapshot().restoringTabIds, null)
+  })
+}
+
+test('registered pages remain usable when the host never delivers the session catalog', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = projectWindow(true)
+  h.data.set('dsh-tab-bar.window.v1', JSON.stringify({ ids: ['chart'] }))
+  const sessions = h.list.getSnapshot()
+  h.list.set({ ...sessions, phase: 'pending', byId: {} })
+  const navigation = cachedNavigation('plugins')
+  navigation.set([{ id: 'plugins', title: 'Plugins' }])
+  const c = mount(h, navigation)
+  t.after(() => c.dispose())
+  assert.deepEqual(c.getSnapshot().restoringPanelIds, new Set(['plugins']))
+  t.mock.timers.tick(3000)
+  assert.equal(c.getSnapshot().restoringPanelIds, null)
+  assert.deepEqual(c.getSnapshot().restoringTabIds, new Set(['chart']))
+  h.list.set(sessions)
+  await flush()
+  assert.equal(c.getSnapshot().restoringTabIds, null)
+  assert.equal(c.getSnapshot().tabs[0].workspaceId, 'board')
+})
+
+test('disposing while a cached panel is missing disconnects the restore', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const h = host(true, ['a'])
+  h.data.set('dsh-tab-bar.window.v1', JSON.stringify({ ids: ['a'] }))
+  const navigation = cachedNavigation('plugins')
+  const c = mount(h, navigation)
+  const waiting = c.getSnapshot()
+  assert.deepEqual(waiting.restoringTabIds, new Set(['a']))
+  c.dispose()
+  assert.equal(navigation.listenerCount(), 0)
+  navigation.set([{ id: 'plugins', title: 'Plugins' }])
+  t.mock.timers.tick(500)
+  await flush()
+  assert.equal(c.getSnapshot(), waiting)
+})
+
+test('keeps new tabs available while restoring and releases cached tabs if workspace loading fails', async () => {
+  const h = host(true, ['loose', 'new'], [workspace('project', ['new'])])
+  h.data.set('dsh-tab-bar.window.v1', JSON.stringify({ ids: ['loose'] }))
+  const pending = { ...h.wsList.getSnapshot(), phase: 'pending', state: 'loading' }
+  h.wsList.set(pending)
+  const c = mount(h)
+  h.open('new')
+  await flush()
+  const loading = c.getSnapshot()
+  assert.deepEqual([...loading.restoringTabIds], ['loose'])
+  assert.deepEqual(loading.tabs.filter(tab => !loading.restoringTabIds.has(tab.id)).map(tab => tab.id), ['new'])
+  c.closeToRight('new', false)
+  assert.deepEqual(ids(c), ['new', 'loose'])
+  h.wsList.set({ ...pending, state: 'error' })
+  await flush()
+  assert.equal(c.getSnapshot().restoringTabIds, null)
+  assert.deepEqual(c.getSnapshot().tabs.map(tab => [tab.id, tab.workspaceId]), [['new', 'project'], ['loose', '']])
+  h.wsList.set(pending)
+  await flush()
+  assert.equal(c.getSnapshot().restoringTabIds, null)
+  c.dispose()
+})
+
+test('closing active tabs during restore focuses only visible neighbors and preserves unloaded sessions', async t => {
+  const h = host(false, ['cached', 'fresh', 'other'], [
+    workspace('project', ['cached', 'fresh']), workspace('second', ['other']),
+  ])
+  const key = 'dsh-tab-bar.window.v1'
+  h.data.set(key, JSON.stringify({ ids: ['cached'] }))
+  const ready = h.list.getSnapshot()
+  h.list.set({ ...ready, phase: 'pending', byId: { fresh: ready.byId.fresh, other: ready.byId.other } })
+  const c = mount(h)
+  t.after(() => c.dispose())
+  c.open('other')
+  c.open('fresh')
+  const openSession = t.mock.method(h.ctx.uiWorkspace, 'openSession')
+  assert.deepEqual(ids(c), ['cached', 'fresh', 'other'])
+  assert.deepEqual(c.getSnapshot().restoringTabIds, new Set(['cached']))
+
+  c.close('fresh')
+  assert.equal(c.getSnapshot().activeId, 'other')
+  assert.deepEqual(openSession.mock.calls.map(call => call.arguments), [['other']])
+  c.close('other')
+  assert.equal(c.getSnapshot().activeId, null)
+  assert.equal(h.panel.getSnapshot().activePanelId, EMPTY_PANEL_ID)
+  assert.equal(openSession.mock.callCount(), 1)
+  assert.deepEqual(JSON.parse(h.data.get(key)).ids, ['cached'])
+
+  h.list.set(ready)
+  await flush()
+  assert.equal(c.getSnapshot().restoringTabIds, null)
+  assert.deepEqual(ids(c), ['cached'])
+  assert.equal(c.getSnapshot().activeId, null)
+})
 
 for (const modern of [false, true]) {
   const version = modern ? '0.2' : '0.1'
