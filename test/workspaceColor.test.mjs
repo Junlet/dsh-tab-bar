@@ -4,10 +4,9 @@ import { workspaceColor, workspaceInk, workspaceLine } from '../src/client/works
 
 const pairOf = value => /^light-dark\((#[\da-f]{3,6}), (#[\da-f]{3,6})\)$/i.exec(value)?.slice(1)
 
-test('groups take Chrome’s picker colors from left to right, then eleven more, twenty distinct in both themes', () => {
-  // Blue, purple, pink, red, orange, yellow, green, cyan, grey.
+test('groups start with nine Chromium colors in tab bar order and have twenty distinct colors in both themes', () => {
   assert.deepEqual([...Array(9).keys()].map(slot => pairOf(workspaceColor(slot))?.[0]), [
-    '#436bd7', '#9d39f3', '#c809a8', '#db1b2b', '#ff9436', '#ffd036', '#188129', '#007b83', '#5f6369',
+    '#9d39f3', '#c809a8', '#db1b2b', '#436bd7', '#ff9436', '#ffd036', '#188129', '#007b83', '#5f6369',
   ])
   const lightColors = new Set()
   const darkColors = new Set()

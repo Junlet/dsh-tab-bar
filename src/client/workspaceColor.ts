@@ -1,11 +1,11 @@
 // The first nine are Chromium's tab group colors from
-// chrome/browser/ui/color/tab_group_color_ids.h, in the order of Chrome's group color picker.
+// chrome/browser/ui/color/tab_group_color_ids.h.
 // The rest extend the set in the same manner: a saturated light-mode tone and a pale dark-mode one.
 const tabGroupColors: readonly (readonly [light: string, dark: string])[] = [
-  ['#436bd7', '#a8bcff'], // Blue
   ['#9d39f3', '#cb93ff'], // Purple
   ['#c809a8', '#ff96de'], // Pink
   ['#db1b2b', '#ff928b'], // Red
+  ['#436bd7', '#a8bcff'], // Blue
   ['#ff9436', '#ffb379'], // Orange
   ['#ffd036', '#ffdd7a'], // Yellow
   ['#188129', '#87eb84'], // Green
