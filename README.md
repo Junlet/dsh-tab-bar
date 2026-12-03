@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./docs/deepseek-harness-tab-bar-banner.png" alt="DeepSeek Harness 会话标签栏插件，鲸鱼娘展示可点击切换的会话标签页">
+<img src="./docs/deepseek-harness-tab-bar-banner-v2.png" alt="DeepSeek Harness 会话标签栏插件，鲸鱼娘展示可点击切换的会话标签页">
 
 像浏览器一样，每个会话一个标签页，点一下就能切换。
 
