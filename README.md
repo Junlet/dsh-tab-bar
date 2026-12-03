@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./docs/tab-mark-index.png" alt="会话标签栏 Logo" width="96" height="96">
+<img src="./docs/deepseek-harness-tab-bar-banner.png" alt="DeepSeek Harness 会话标签栏插件，鲸鱼娘展示可点击切换的会话标签页">
 
 ### [DSH](https://deepseek-harness.github.io/deepseek-harness/) 会话标签栏插件
 
