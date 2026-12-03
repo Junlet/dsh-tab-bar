@@ -23,7 +23,7 @@ export declare const zh: {
     readonly 'update.details': "有新版本 v{version}，查看更新";
     readonly 'about.open': "关于插件";
     readonly 'about.title': "会话标签栏";
-    readonly 'about.description': "给 DSH 加上会话标签栏，像用浏览器一样管理对话。每个对话一个标签页，点一下就能切换。";
+    readonly 'about.description': "像浏览器一样，每个会话一个标签，高效切换。";
     readonly 'about.close': "关闭介绍";
     readonly 'about.github': "GitHub 开源";
     readonly 'about.authorPlugins': "作者的其他插件";
