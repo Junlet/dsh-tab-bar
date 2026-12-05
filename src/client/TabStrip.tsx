@@ -10,6 +10,7 @@ import { NavigationIcon, type NavigationTab, type NavigationTabs } from './navig
 import type { TimelineInstaller } from './timelineInstaller.ts'
 import { npmPluginUrl, type PluginUpdateStore } from './updates.ts'
 import { TabSurface } from './TabSurface.tsx'
+import { WorkspaceGroup } from './WorkspaceGroup.tsx'
 import { animateTabLanding, sidebarWorkspaceDrop, startTabPointerDrag } from './tabDrag.ts'
 import type { TabMenuAction, TabMenuBridge } from './tabMenu.ts'
 import { workspaceColor, workspaceInk, workspaceLine } from './workspaceColor.ts'
@@ -21,6 +22,15 @@ import compactHeader from './compactHeader.module.css'
 const conversationSelector = '[data-slot="main.conversation"] > [data-phase], [data-dsh-tab-bar-empty]'
 
 type StripTab = SessionTab & { readonly panel?: NavigationTab }
+
+const statusLabels = {
+  question: 'tab.waitingAnswer',
+  approval: 'tab.waitingApproval',
+  'plan-review': 'tab.planReview',
+  running: 'tab.running',
+  done: 'tab.unread',
+  failed: 'tab.failed',
+} as const
 
 interface WorkspaceLanding {
   readonly previous: ReadonlyMap<Element, number>
@@ -56,6 +66,32 @@ function useTabMount(navigationPage: boolean): { seat: HTMLDivElement } | null {
     return seat
   })
   const [attachment, setAttachment] = useState<{ seat: HTMLDivElement } | null>(null)
+  const focusedWorkspace = useRef<string | null>(null)
+  useEffect(() => {
+    const forget = () => { focusedWorkspace.current = null }
+    const trackFocus = (event: FocusEvent) => {
+      const button = event.target
+      focusedWorkspace.current = button instanceof HTMLButtonElement && seat.contains(button)
+        && button.matches('[data-dsh-tab-bar="group"]:focus-visible')
+        ? button.closest<HTMLElement>('[data-workspace-id]')?.dataset.workspaceId ?? null : null
+    }
+    document.addEventListener('focusin', trackFocus)
+    document.addEventListener('pointerdown', forget, true)
+    window.addEventListener('blur', forget)
+    return () => {
+      document.removeEventListener('focusin', trackFocus)
+      document.removeEventListener('pointerdown', forget, true)
+      window.removeEventListener('blur', forget)
+    }
+  }, [seat])
+  useLayoutEffect(() => {
+    // Switching conversations can remove the focused group together with the host panel.
+    const id = focusedWorkspace.current
+    if (attachment && id && document.activeElement === document.body) {
+      const group = seat.querySelector<HTMLButtonElement>(`[data-workspace-id="${CSS.escape(id)}"] > [data-dsh-tab-bar="group"]`)
+      group?.focus({ preventScroll: true })
+    }
+  }, [attachment, seat])
   useLayoutEffect(() => () => seat.remove(), [seat])
   useLayoutEffect(() => {
     const locate = (): void => {
@@ -160,6 +196,7 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
   }, [refreshToast])
   // The tab holding keyboard focus. Arrow keys move it without opening the session.
   const [focusedId, setFocusedId] = useState<string | null>(null)
+  const [previewWorkspaceId, setPreviewWorkspaceId] = useState<string | null>(null)
   const hintNode = useRef<HTMLSpanElement>(null)
   const hintTimer = useRef<number | undefined>(undefined)
   const [hint, setHint] = useState<{ readonly text: string, readonly anchor: HTMLElement } | null>(null)
@@ -481,11 +518,11 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
     return () => menuBridge.provide(undefined)
   })
 
-  const create = async (): Promise<void> => {
+  const create = async (workspaceId?: string): Promise<void> => {
     hideHint()
     releaseWidth()
     setError(null)
-    try { await controller.create() } catch { setError('error.create') }
+    try { await controller.create(workspaceId) } catch { setError('error.create') }
   }
 
   const navigate = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
@@ -622,15 +659,16 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
     const accessibleTitle = tab.panel ? title : `${title} · ${name}`
     const closeLabel = `${t('tab.close')} · ${accessibleTitle}`
     const reloading = refreshing.has(tab.id)
-    const showRefresh = active && !tab.panel && !tab.running && (reloading || snapshot.refreshableId === tab.id)
+    const running = tab.running || tab.subagentRunning
+    const showRefresh = active && !tab.panel && !tab.pendingInteraction && !running && (reloading || snapshot.refreshableId === tab.id)
     const refreshLabel = t(reloading ? 'tab.refreshing' : 'tab.refresh')
-    const state = tab.running ? t('tab.running') : tab.unread && t(tab.unread === 'failed' ? 'tab.failed' : 'tab.unread')
-    const label = state ? `${accessibleTitle} · ${state}` : accessibleTitle
+    const state = tab.pendingInteraction ?? (running ? 'running' : tab.unread)
+    const label = state ? `${accessibleTitle} · ${t(statusLabels[state])}` : accessibleTitle
     return (
       <div className={css.item} role="presentation" key={tab.id} style={groupStyle}
         data-tab-workspace={tab.panel ? undefined : tab.workspaceId}
         data-tab-panel={tab.panel?.id}
-        data-active={active || undefined} data-running={tab.running || undefined} data-unread={tab.unread}
+        data-active={active || undefined} data-running={running || undefined} data-unread={tab.unread}
         onMouseDown={event => { if (event.button === 1) event.preventDefault() }}
         onContextMenu={tab.panel ? undefined : event => openMenu(event, tab.id, title)}
         onAuxClick={event => {
@@ -645,13 +683,15 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
           ref={node => { if (node) tabButtons.current.set(tab.id, node); else tabButtons.current.delete(tab.id) }}
           className={css.tab} type="button" role="tab" aria-selected={active}
           data-dsh-tab-bar="tab" data-session-id={tab.panel ? undefined : tab.id} data-panel-id={tab.panel?.id}
-          tabIndex={tab.id === focusable ? 0 : -1} title={label} aria-label={label}
+          tabIndex={tab.id === focusable ? 0 : -1} title={tab.panel ? title : undefined} aria-label={label}
           aria-posinset={index + 1} aria-setsize={visibleTabs.length}
           aria-keyshortcuts="Delete Control+ArrowLeft Control+ArrowRight Control+Shift+PageUp Control+Shift+PageDown"
           onPointerDown={event => startDrag(event, tab)} onFocus={() => setFocusedId(tab.id)}
           onClick={() => open(tab.id)} onKeyDown={e => navigate(e, index)}
         >
-          {tab.panel ? <NavigationIcon title={title} active={active} /> : tab.running ? (
+          {tab.panel ? <NavigationIcon title={title} active={active} /> : tab.pendingInteraction ? (
+            <StateDot className={css.waitingDot} state="warning" size={10} />
+          ) : state === 'running' ? (
             <svg className={css.status} viewBox="0 0 16 16" aria-hidden="true" data-dsh-tab-bar="running">
               <circle className={css.statusTrack} cx="8" cy="8" r="6" />
               <circle className={css.statusArc} cx="8" cy="8" r="6" pathLength="100" />
@@ -662,7 +702,7 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
             </svg>
           )}
           <span className={css.tabCaption}>
-            {tab.unread && <StateDot className={css.unread} state={tab.unread === 'failed' ? 'error' : 'done'} size={8} />}
+            {(state === 'done' || state === 'failed') && <StateDot className={css.unread} state={state === 'failed' ? 'error' : 'done'} size={8} />}
             <span className={css.title}>{title}</span>
           </span>
         </button>
@@ -711,17 +751,13 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
           const workspace = workspacesById.get(workspaceId)
           const name = workspace?.name ?? workspaceId
           const groupStyle = workspaceStyle(workspaceId)
-          const isCollapsed = collapsed.has(workspaceId)
-          const action = isCollapsed ? t('group.expand', { name, count: String(members.length) }) : t('group.collapse', { name })
           return <Fragment key={workspaceId}>
             <div className={css.groupControls} style={groupStyle} role="presentation" data-workspace-id={workspaceId}>
-              <button className={css.groupHeader} type="button" data-dsh-tab-bar="group"
-                aria-expanded={!isCollapsed} aria-label={action}
-                {...hintProps(t('group.tooltip', { name }))}
-                onClick={() => { releaseWidth(); controller.toggleGroup(workspaceId) }}>
-                <span className={css.groupName}>{name}</span>
-                {isCollapsed && <span className={css.groupCount} data-group-count="">{members.length}</span>}
-              </button>
+              <WorkspaceGroup workspaceId={workspaceId} name={name} openTabs={members}
+                collapsed={collapsed.has(workspaceId)} activeId={activePanel ? null : sessionId}
+                previewOpen={previewWorkspaceId === workspaceId} setPreviewOpen={setPreviewWorkspaceId}
+                controller={controller} t={t} onOpen={open} onCreate={create}
+                onToggle={() => { releaseWidth(); controller.toggleGroup(workspaceId) }} />
             </div>
             {members.map(tab => renderTab(tab, name, groupStyle))}
           </Fragment>
@@ -731,7 +767,7 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
       {showCreateButton && (
         <button
           ref={createButton} className={css.add} type="button"
-          aria-label={t('tab.create')} data-dsh-tab-bar="new" onClick={create}
+          aria-label={t('tab.create')} data-dsh-tab-bar="new" onClick={() => void create()}
           {...hintProps(t('tab.create'))}
         >
           <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 2.5v11M2.5 8h11" /></svg>

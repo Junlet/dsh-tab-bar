@@ -7,11 +7,15 @@ export declare const zh: {
     readonly 'workspace.ungrouped': "未分组";
     readonly 'group.collapse': "收起「{name}」";
     readonly 'group.expand': "展开「{name}」（{count} 个标签页）";
-    readonly 'group.tooltip': "工作区：{name}";
+    readonly 'group.title': "工作区：{name}";
+    readonly 'group.empty': "暂无会话";
     readonly 'menu.closeRight': "关闭右侧所有标签";
     readonly 'menu.closeRightInGroup': "关闭右侧同组标签";
     readonly 'tab.untitled': "新会话页";
     readonly 'tab.running': "进行中";
+    readonly 'tab.waitingAnswer': "等待回答";
+    readonly 'tab.waitingApproval': "等待审批";
+    readonly 'tab.planReview': "计划待审";
     readonly 'tab.unread': "已完成，未查看";
     readonly 'tab.failed': "运行出错，未查看";
     readonly 'tab.refresh': "刷新会话";

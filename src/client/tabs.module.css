@@ -217,6 +217,7 @@
 .groupControls:first-child { margin-inline-start: 0; }
 .strip .groupHeader {
   --group-face-inset: 2px;
+  --group-highlight-shadow: inset 0 0 0 100px color-mix(in srgb, var(--workspace-ink, currentColor) 14%, transparent);
   position: relative;
   isolation: isolate;
   display: grid;
@@ -239,6 +240,8 @@
   background: var(--workspace-color, var(--tabs-muted));
   pointer-events: none;
 }
+/* aria-controls links this button to its open, portalled session menu. */
+.groupHeader[aria-controls]::before { box-shadow: var(--group-highlight-shadow); }
 .groupName {
   min-width: 0;
   max-inline-size: 8em;
@@ -350,6 +353,12 @@
   flex: none;
   pointer-events: none;
   animation: unread-in 200ms var(--ds-ease-out, ease-out);
+}
+
+/* Center the 10px sidebar dot in the same 14px space as the running ring. */
+.waitingDot {
+  margin-inline: 2px;
+  pointer-events: none;
 }
 
 @keyframes unread-in {
@@ -626,7 +635,7 @@
   .strip .add:hover { background: var(--tabs-hover); }
   /* A wash of the label's own ink: darker on pale colors, lighter on deep ones. */
   .strip .groupHeader:hover::before {
-    box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--workspace-ink, currentColor) 14%, transparent);
+    box-shadow: var(--group-highlight-shadow);
   }
   .strip :is(.add, .about):active { background: var(--tabs-pressed); }
   .strip :is(.close, .refresh, .add, .about):hover { color: var(--tabs-text); }
@@ -692,5 +701,6 @@
   .surface, .strip::after, .groupControls::after, .tab::after { forced-color-adjust: none; }
   .strip, .groupControls, .item { --group-rail: ButtonText; }
   .groupHeader::before { border: 1px solid ButtonText; }
+  .groupHeader[aria-controls]::before { border-color: Highlight; }
   .status { color: Highlight; }
 }

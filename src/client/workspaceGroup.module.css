@@ -1,0 +1,105 @@
+/* The tab rail clips its children. This seat follows the group button and
+   supplies the available viewport height to the host's menu. */
+.panel {
+  /* A shared opaque surface keeps the workspace rail from showing through the tip. */
+  --workspace-menu-fill: var(--dsw-alias-bg-layer-2, #2c2c2e);
+  --workspace-menu-stroke: var(--dsw-elevation-stroke-color, var(--dsw-alias-border-l3, ButtonBorder));
+  --open-session-ink: #fff;
+  --closed-session-ink: var(--dsw-static-neutral-bluish-500, #979da6);
+  position: fixed;
+  z-index: 1100;
+  inline-size: min(280px, calc(100vw - 16px));
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.arrow {
+  position: absolute;
+  z-index: 1;
+  left: clamp(16px, var(--arrow-x), calc(100% - 16px));
+  bottom: 100%;
+  transform: translateX(-50%);
+  fill: var(--workspace-menu-fill);
+  stroke: var(--workspace-menu-stroke);
+  stroke-width: .75px;
+  pointer-events: bounding-box;
+}
+
+.panel[data-side='top'] .arrow {
+  bottom: auto;
+  top: 100%;
+  transform: translateX(-50%) rotate(180deg);
+}
+
+.panel .menu {
+  --heading-height: 30px;
+  /* Keep the host menu's elevation stroke behind the overlapping arrow base. */
+  z-index: 0;
+  display: flex;
+  width: 100%;
+}
+
+/* Keep the host viewport and footer intact. Only the visible history rows and
+   the keyboard-focused row are mounted; their offsets use the host's row height. */
+.menu [data-windowed-history] {
+  position: relative;
+  overflow-anchor: none;
+}
+.menu [data-windowed-history]::after {
+  content: '';
+  flex: 0 0 var(--history-height);
+}
+.menu [data-windowed-history] > * {
+  position: absolute;
+  inset-inline: 0;
+  top: var(--history-top);
+}
+
+/* The heading sits in the host's anchor slot, outside its scrolling viewport. */
+.heading {
+  position: absolute;
+  z-index: 1;
+  inset: 4px 4px auto;
+  box-sizing: border-box;
+  height: var(--heading-height);
+  padding: 5px 8px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary, CanvasText);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 19px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.openSession {
+  color: var(--open-session-ink);
+  font-weight: 600;
+}
+.closedSession { color: var(--closed-session-ink); }
+
+.menu > [role='menu'] {
+  position: static;
+  z-index: 0;
+  width: 100%;
+  min-width: 0;
+  padding-block-start: calc(var(--heading-height) + 7px);
+  max-height: min(360px, var(--available-height, calc(100vh - 16px)));
+  /* The 0.2 menu paints its material child; 0.1 paints the menu itself. */
+  --dsw-menu-surface-fill: var(--workspace-menu-fill);
+  --dsw-specific-menu: var(--workspace-menu-fill);
+  /* Keep muted titles readable when hovering or moving keyboard focus. */
+  --dsw-alias-interactive-bg-hover: var(--dsw-alias-bg-base, Canvas);
+}
+
+body:not([data-ds-dark-theme]) .panel {
+  --workspace-menu-fill: var(--dsw-static-neutral-bluish-100, #ebeef2);
+  --workspace-menu-stroke: var(--dsw-alias-border-l4);
+  --open-session-ink: #000;
+  --closed-session-ink: #696b70;
+}
+
+body:not([data-ds-dark-theme]) .menu > [role='menu'] {
+  --dsw-elevation-stroke-color: var(--workspace-menu-stroke);
+}

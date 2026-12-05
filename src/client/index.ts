@@ -38,6 +38,9 @@ export function apply(ctx: Context): void {
       if ('sessionStatus' in inner.uiSession) {
         follow(inner, inner.uiSession.sessionStatus as SessionStatusSource)
       } else {
+        // In 0.1 pending requests are published separately from the session list.
+        const pending = inner.uiSession.pendingInteractions
+        if (pending) inner.effect(() => controller.followPendingInteractions(pending), 'dsh-tab-bar: pending requests')
         inner.inject(['uiSession.sessionStatus'], scoped => {
           follow(scoped, scoped.get('uiSession.sessionStatus'))
         })

@@ -714,6 +714,155 @@ test('the host read state replaces the window record while it is followed', asyn
   c.dispose()
 })
 
+test('the shared status publishes pending kinds independently of running and unread', async t => {
+  const h = host(true)
+  const c = mount(h)
+  t.after(() => c.dispose())
+  c.open('a')
+  c.open('b')
+  h.row('a', { running: true })
+  const status = store(new Map())
+  const stop = c.followStatus(status)
+  const publish = async (pendingInteraction, running) => {
+    status.set(new Map([['a', { pendingInteraction, running, completionUnread: true, completionFailed: true }]]))
+    await flush()
+    return c.getSnapshot().tabs[0]
+  }
+
+  // An unknown running baseline falls back to the session catalog.
+  const question = await publish({ kind: 'question', key: 'q1' }, undefined)
+  assert.equal(question.running, true)
+  assert.equal(question.pendingInteraction, 'question')
+  assert.equal(question.unread, undefined)
+  const snapshot = c.getSnapshot()
+  await publish({ kind: 'question', key: 'q2' }, true)
+  assert.equal(c.getSnapshot(), snapshot)
+  assert.equal((await publish({ kind: 'approval' }, true)).pendingInteraction, 'approval')
+  const plan = await publish({ kind: 'plan-review' }, false)
+  assert.equal(plan.pendingInteraction, 'plan-review')
+  assert.equal(plan.running, false)
+  assert.equal(plan.unread, 'failed')
+  const cleared = await publish({ kind: 'other' }, false)
+  assert.equal(cleared.pendingInteraction, undefined)
+  assert.equal(await publish(undefined, false), cleared)
+  assert.equal(c.getSnapshot().activeId, 'b')
+  stop()
+})
+
+test('legacy pending requests update without session-list events or a shared read state', async t => {
+  const h = host(false)
+  const c = mount(h)
+  t.after(() => c.dispose())
+  c.open('a')
+  c.open('b')
+  const pending = store(new Map([['a', { kind: 'approval' }]]))
+  const stop = c.followPendingInteractions(pending)
+  const tab = () => c.getSnapshot().tabs[0]
+  assert.equal(tab().pendingInteraction, 'approval')
+  h.row('a', { running: true })
+  await flush()
+  assert.equal(tab().running, true)
+  pending.set(new Map([['a', { kind: 'plan-review' }]]))
+  await flush()
+  assert.equal(tab().pendingInteraction, 'plan-review')
+  assert.equal(tab().unread, undefined)
+  h.row('a', { running: false, completed: true })
+  await flush()
+  assert.equal(tab().unread, 'done')
+  pending.set(new Map())
+  await flush()
+  assert.equal(tab().pendingInteraction, undefined)
+  assert.equal(tab().unread, 'done')
+  pending.set(new Map([['a', { kind: 'question' }]]))
+  await flush()
+  assert.equal(tab().pendingInteraction, 'question')
+  stop()
+  await flush()
+  assert.equal(pending.listenerCount(), 0)
+  assert.equal(tab().pendingInteraction, undefined)
+})
+
+test('0.2 projected subagents report activity on the parent tab without publishing a child count', async t => {
+  const h = host(true, ['parent', 'other', 'listed-child'])
+  h.row('listed-child', { origin: 'subagent', parentId: 'parent', running: true })
+  const catalog = subagentCatalog => h.list.set({
+    ...h.list.getSnapshot(),
+    projectionsBySession: { parent: { values: { subagentCatalog } } },
+  })
+  catalog([{ id: 'listed-child' }, { id: 'status-only-child' }])
+  const c = mount(h)
+  t.after(() => c.dispose())
+  c.open('parent')
+  c.open('other')
+  const status = store(new Map())
+  t.after(c.followStatus(status))
+  const parent = () => c.getSnapshot().tabs[0]
+  const publish = async (listed, statusOnly) => {
+    status.set(new Map([
+      ['parent', { running: false, completionUnread: false, pendingInteraction: { kind: 'approval' } }],
+      ['listed-child', { running: listed, completionUnread: false }],
+      ['status-only-child', { running: statusOnly, completionUnread: false }],
+      ['unrelated-child', { running: true, completionUnread: false }],
+    ]))
+    await flush()
+  }
+  await publish(false, false)
+  assert.equal(parent().running, false)
+  assert.ok(!parent().subagentRunning)
+  await publish(false, true)
+  assert.equal(parent().running, false)
+  assert.equal(parent().subagentRunning, true)
+  assert.equal(parent().pendingInteraction, 'approval')
+  assert.ok(!c.getSnapshot().tabs[1].subagentRunning)
+  const oneRunning = c.getSnapshot()
+  await publish(true, true)
+  assert.equal(c.getSnapshot(), oneRunning)
+  await publish(undefined, false)
+  assert.equal(c.getSnapshot(), oneRunning)
+  // A child still running outside the parent's catalog no longer gives it activity.
+  catalog([])
+  await flush()
+  assert.ok(!parent().subagentRunning)
+  assert.equal(parent().unread, undefined)
+})
+
+test('0.1 propagates activity through subagent descendants without marking a parent completion', async t => {
+  const h = host(false, ['parent', 'other', 'child', 'grandchild', 'fork', 'fork-child'])
+  h.row('child', { origin: 'subagent', parentId: 'parent' })
+  h.row('grandchild', { origin: 'subagent', parentId: 'child' })
+  h.row('fork', { parentId: 'parent' })
+  h.row('fork-child', { origin: 'subagent', parentId: 'fork', running: true })
+  const c = mount(h)
+  t.after(() => c.dispose())
+  c.open('parent')
+  c.open('other')
+  const parent = () => c.getSnapshot().tabs[0]
+  assert.equal(parent().running, false)
+  assert.ok(!parent().subagentRunning)
+  h.row('grandchild', { running: true })
+  await flush()
+  assert.equal(parent().running, false)
+  assert.equal(parent().subagentRunning, true)
+  h.row('grandchild', { running: false, completed: true })
+  await flush()
+  assert.ok(!parent().subagentRunning)
+  assert.equal(parent().unread, undefined)
+
+  // A real parent run can finish while a descendant still keeps the spinner active.
+  h.row('parent', { running: true })
+  h.row('child', { running: true })
+  await flush()
+  assert.equal(parent().running, true)
+  h.row('parent', { running: false })
+  await flush()
+  assert.equal(parent().running, false)
+  assert.equal(parent().subagentRunning, true)
+  h.row('child', { running: false })
+  await flush()
+  assert.ok(!parent().subagentRunning)
+  assert.equal(parent().unread, 'done')
+})
+
 test('reports running changes on an existing background tab and keeps its position', async () => {
   const h = host(true)
   const c = mount(h)
@@ -1425,6 +1574,83 @@ test('workspace names follow the host title and fall back to the path name', asy
   assert.deepEqual(view.workspaces.find(w => w.id === 'site'), { id: 'site', name: '网站二期', path: '/projects/website' })
   assert.equal(view.workspaces.find(w => w.id === 'board').name, 'dashboard')
   assert.equal(view.tabs[0].title, '接口联调')
+  c.dispose()
+})
+
+test('a workspace preview lists its history by recency and follows changes outside the open tabs', async () => {
+  const history = ['older', 'newer', 'tied', 'draft', 'archived', 'child', 'unloaded']
+  const h = host(true, ['active', ...history.slice(0, -1)], [workspace('current', ['active']), workspace('project', history)])
+  h.row('older', { updatedAt: 10 })
+  h.row('newer', { updatedAt: 20, title: '', displayTitle: 'Recent conversation' })
+  h.row('tied', { updatedAt: 20 })
+  h.row('draft', { blank: true, title: '' })
+  h.row('child', { origin: 'subagent', parentId: 'older' })
+  h.wsList.set({ ...h.wsList.getSnapshot(), archivedSessionIds: ['archived'] })
+  const c = mount(h)
+  c.open('active')
+  await flush()
+  const seen = []
+  const off = c.subscribeWorkspaceSessions(() => seen.push(c.getWorkspaceSessions('project')))
+  const initial = c.getWorkspaceSessions('project')
+  assert.deepEqual(initial, [
+    { id: 'newer', title: 'Recent conversation' }, { id: 'tied', title: 'TIED' }, { id: 'older', title: 'OLDER' },
+  ])
+  assert.equal(c.getWorkspaceSessions('project'), initial)
+  assert.deepEqual(ids(c), ['active'])
+  const strip = c.getSnapshot()
+  h.row('older', { running: true })
+  await flush()
+  assert.equal(seen.at(-1), initial)
+  h.row('older', { title: 'Edited', updatedAt: 30 })
+  await flush()
+  assert.deepEqual(seen.at(-1)[0], { id: 'older', title: 'Edited' })
+  h.wsList.set({ ...h.wsList.getSnapshot(), archivedSessionIds: ['archived', 'older'] })
+  await flush()
+  assert.deepEqual(seen.at(-1).map(row => row.id), ['newer', 'tied'])
+  assert.equal(c.getSnapshot(), strip)
+  c.open('draft')
+  c.open('active')
+  assert.deepEqual(seen.at(-1).at(-1), { id: 'draft', title: '' })
+  c.close('draft')
+  assert.deepEqual(seen.at(-1).map(row => row.id), ['newer', 'tied'])
+  off()
+  const count = seen.length
+  h.row('newer', { title: 'Updated after dismissal' })
+  await flush()
+  assert.equal(seen.length, count)
+  assert.equal(c.getWorkspaceSessions('project')[0].title, 'Updated after dismissal')
+  c.dispose()
+})
+
+test('workspace history excludes side conversations but lists their source and ordinary forks', t => {
+  const h = host(true, ['source', 'side', 'fork'])
+  h.row('side', { parentId: 'source', origin: 'side', blank: false })
+  h.row('fork', { parentId: 'source', blank: false })
+  const c = mount(h)
+  t.after(() => c.dispose())
+  c.open('source')
+  assert.deepEqual(c.getWorkspaceSessions('project').map(row => row.id), ['source', 'fork'])
+})
+
+test('creating from another workspace preview targets that workspace before membership arrives', async () => {
+  const h = host(true, ['a', 'b'], [workspace('current', ['a']), workspace('target', ['b'])])
+  const c = mount(h)
+  c.open('b')
+  c.open('a')
+  c.toggleGroup('target')
+  h.ctx.sessions.create = async options => {
+    h.createCalls.push(options)
+    h.row('fresh', { id: 'fresh', blank: true, updatedAt: 10 })
+    return 'fresh'
+  }
+  await c.create('target')
+  assert.deepEqual(h.createCalls, [{ workspaceId: 'target' }])
+  assert.equal(c.getSnapshot().activeId, 'fresh')
+  assert.deepEqual(c.getSnapshot().collapsedWorkspaceIds, [])
+  assert.deepEqual(c.getWorkspaceSessions('target').map(row => row.id), ['fresh', 'b'])
+  assert.deepEqual(c.getWorkspaceSessions('current').map(row => row.id), ['a'])
+  await assert.rejects(c.create('gone'), /workspace/)
+  assert.equal(h.createCalls.length, 1)
   c.dispose()
 })
 

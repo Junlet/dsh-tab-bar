@@ -6,20 +6,30 @@ const STORAGE_KEY = 'dsh-tab-bar.window.v1'
 const PANEL_RESTORE_WAIT_MS = 500
 const PANEL_CATALOG_WAIT_LIMIT_MS = 3000
 
-export interface SessionTab {
+export interface WorkspaceSession {
   readonly id: string
   readonly title: string
+}
+
+export interface SessionTab extends WorkspaceSession {
   readonly running: boolean
+  /** The session itself is idle but a subagent is still running. */
+  readonly subagentRunning?: boolean
+  readonly pendingInteraction?: 'approval' | 'plan-review' | 'question'
   readonly workspaceId: string
   /** An unread completion or a session the user marked unread. */
   readonly unread?: 'done' | 'failed'
 }
 
 /** The subset of the 0.2 `uiSession.sessionStatus` table read here. */
-export interface SessionStatusSource {
-  getSnapshot(): ReadonlyMap<string, { readonly completionUnread: boolean, readonly completionFailed?: boolean }>
-  subscribe(notify: () => void): () => void
-}
+export type SessionStatusSource = Observable<ReadonlyMap<string, {
+  readonly running?: boolean
+  readonly pendingInteraction?: { readonly kind: string }
+  readonly completionUnread: boolean
+  readonly completionFailed?: boolean
+}>>
+
+type PendingInteractionSource = Observable<ReadonlyMap<string, { readonly kind: string }>>
 
 export interface TabWorkspace {
   readonly id: string
@@ -43,6 +53,8 @@ export interface TabSnapshot {
 export interface TabController {
   subscribe(notify: () => void): () => void
   getSnapshot(): TabSnapshot
+  subscribeWorkspaceSessions(notify: () => void): () => void
+  getWorkspaceSessions(workspaceId: string): readonly WorkspaceSession[]
   observePanel(id: string | null): void
   /** A newly forked session opens immediately after its source tab, if still open. */
   open(id: string, forkedFrom?: string): void
@@ -55,9 +67,10 @@ export interface TabController {
   canMoveBlank(id: string, workspaceId?: string): boolean
   moveBlank(id: string, workspaceId: string, beforeLanding?: (targetId: string) => void, beforeId?: string | null): Promise<void>
   toggleGroup(workspaceId: string): void
-  create(): Promise<void>
+  create(workspaceId?: string): Promise<void>
   /** Follow the host's shared read state instead of the window's own record. */
   followStatus(source: SessionStatusSource): () => void
+  followPendingInteractions(source: PendingInteractionSource): () => void
   dispose(): void
 }
 
@@ -131,6 +144,9 @@ interface SessionList {
   phase: string
   current?: string
   byId: Record<string, SessionRow>
+  projectionsBySession?: Readonly<Record<string, {
+    readonly values: { readonly subagentCatalog?: readonly { readonly id: string }[] }
+  }>>
 }
 
 interface Workspace {
@@ -215,6 +231,24 @@ function readWindow(): SavedWindow {
   return { ids: [], empty: false, restoreSelection: false, recent: [], collapsedWorkspaceIds: [], pendingOwners: new Map(), unread: new Set() }
 }
 
+function sessionTitle(row: SessionRow | undefined): string {
+  return row?.title?.trim() || (!row?.blank && row?.displayTitle !== row?.id ? row?.displayTitle ?? '' : '')
+}
+
+// The 0.1 sidebar follows subagent parent links up to the first ordinary session.
+function legacyRunningParents(byId: SessionList['byId']): Set<string> {
+  const parents = new Set<string>()
+  for (const row of Object.values(byId)) {
+    if (!row.running) continue
+    let child: SessionRow | undefined = row
+    while (child?.origin === 'subagent' && child.parentId && !parents.has(child.parentId)) {
+      parents.add(child.parentId)
+      child = byId[child.parentId]
+    }
+  }
+  return parents
+}
+
 function currentSession(list: SessionList, previous: string | null): string | null {
   if ('current' in list) return list.current ?? null
   // The host acquires the next main reference before releasing its predecessor.
@@ -256,6 +290,7 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
   // Hosts without a shared read state: tabs whose run ended while another tab was selected.
   const finishedUnseen = saved.unread
   let statusSource: SessionStatusSource | undefined
+  let pendingSource: PendingInteractionSource | undefined
   let hostActive: string | null = null
   // A refresh can report the same selected tab again after its workspace loads.
   let previousGroupSelection = empty ? null : recent[0] ?? null
@@ -269,6 +304,9 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
   const creationOrder = new Map<string, number>()
   let stored: string | undefined
   const listeners = new Set<() => void>()
+  const workspaceSessionListeners = new Set<() => void>()
+  const workspaceSessionCache = new Map<string, { revision: number, rows: readonly WorkspaceSession[] }>()
+  let catalogRevision = 0
   const references = new Map<string, { release(): void }>()
   const movingBlanks = new Set<string>()
   const refreshes = new Map<string, Promise<void>>()
@@ -322,6 +360,38 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
       key = row.parentId
     }
     return ''
+  }
+
+  function getWorkspaceSessions(workspaceId: string): readonly WorkspaceSession[] {
+    const cached = workspaceSessionCache.get(workspaceId)
+    if (cached?.revision === catalogRevision) return cached.rows
+    const work = workspaces.list.getSnapshot()
+    const workspace = work.items.find(item => item.workspaceId === workspaceId)
+    const memberIds = new Set(workspace?.sessionIds)
+    if (workspace) {
+      for (const [id, pendingOwner] of pendingOwners) {
+        if (pendingOwner === workspaceId) memberIds.add(id)
+      }
+    }
+    const { byId } = sessions.list.getSnapshot()
+    const archived = new Set(work.archivedSessionIds)
+    const openIds = new Set(ids)
+    const members: SessionRow[] = []
+    for (const id of memberIds) {
+      const row = byId[id]
+      if (row && row.origin !== 'subagent' && row.origin !== 'side' && !archived.has(id) && (!row.blank || openIds.has(id))) {
+        members.push(row)
+      }
+    }
+    members.sort((a, b) => b.updatedAt - a.updatedAt)
+    const rows = members.map(row => ({ id: row.id, title: sessionTitle(row) }))
+    if (cached && rows.length === cached.rows.length && rows.every((row, index) =>
+      row.id === cached.rows[index]?.id && row.title === cached.rows[index]?.title)) {
+      cached.revision = catalogRevision
+      return cached.rows
+    }
+    workspaceSessionCache.set(workspaceId, { revision: catalogRevision, rows })
+    return rows
   }
 
   function activePanel(): string | null | undefined {
@@ -453,22 +523,32 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
     }
 
     const status = statusSource?.getSnapshot()
+    const legacyParents = list.projectionsBySession ? undefined : legacyRunningParents(list.byId)
+    const pending = status ? undefined : pendingSource?.getSnapshot()
     const wasRunning = new Set(snapshot.tabs.filter(tab => tab.running).map(tab => tab.id))
     for (const id of finishedUnseen) if (!openIds.has(id)) finishedUnseen.delete(id)
     const tabs: SessionTab[] = []
     for (const id of ids) {
       const owner = ownerOf(id, list)
       const row = list.byId[id]
-      const title = row?.title?.trim() || (!row?.blank && row?.displayTitle !== id ? row?.displayTitle ?? '' : '')
-      const running = row?.running === true
+      const title = sessionTitle(row)
+      const hostStatus = status?.get(id)
+      const running = hostStatus?.running ?? row?.running ?? false
+      const subagentRunning = legacyParents?.has(id) ?? list.projectionsBySession?.[id]?.values.subagentCatalog?.some(
+        child => status?.get(child.id)?.running ?? list.byId[child.id]?.running,
+      )
+      const kind = hostStatus?.pendingInteraction?.kind ?? pending?.get(id)?.kind
+      const pendingInteraction = kind === 'approval' || kind === 'plan-review' || kind === 'question' ? kind : undefined
       if (status || running || id === selected) finishedUnseen.delete(id)
       // The 0.1 catalog remembers completions even when both running updates arrive before sync.
       else if (row && (row.completed || wasRunning.has(id))) finishedUnseen.add(id)
       let unread: SessionTab['unread']
-      const host = status?.get(id)
-      if (!running && host?.completionUnread) unread = host.completionFailed ? 'failed' : 'done'
+      if (!running && hostStatus?.completionUnread) unread = hostStatus.completionFailed ? 'failed' : 'done'
       else if (finishedUnseen.has(id)) unread = 'done'
-      tabs.push({ id, title, workspaceId: owner, running, ...(unread && { unread }) })
+      tabs.push({
+        id, title, workspaceId: owner, running, ...(!running && subagentRunning && { subagentRunning }),
+        ...(unread && { unread }), ...(pendingInteraction && { pendingInteraction }),
+      })
     }
     tabs.sort((a, b) => (groupOrder.get(a.workspaceId) ?? choices.length) - (groupOrder.get(b.workspaceId) ?? choices.length))
     const slots = new Map<string, number>()
@@ -501,16 +581,19 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
       const previous = snapshot.tabs[index]
       return previous?.id === tab.id && previous.title === tab.title && previous.running === tab.running
         && previous.workspaceId === tab.workspaceId && previous.unread === tab.unread
+        && previous.pendingInteraction === tab.pendingInteraction && previous.subagentRunning === tab.subagentRunning
     })
-    if (sameTabs && snapshot.restoringTabIds === restoringTabIds && snapshot.restoringPanelIds === restoringPanelIds
-      && snapshot.activeId === activeId && snapshot.refreshableId === refreshableId
-      && snapshot.workspaces === choices
-      && snapshot.collapsedWorkspaceIds === collapsedWorkspaceIds && snapshot.workspaceColorSlots === workspaceColorSlots) return
-    snapshot = {
-      restoringTabIds, restoringPanelIds, tabs: sameTabs ? snapshot.tabs : tabs, activeId, refreshableId, workspaces: choices,
-      collapsedWorkspaceIds, workspaceColorSlots,
+    catalogRevision++
+    if (!sameTabs || snapshot.restoringTabIds !== restoringTabIds || snapshot.restoringPanelIds !== restoringPanelIds
+      || snapshot.activeId !== activeId || snapshot.refreshableId !== refreshableId || snapshot.workspaces !== choices
+      || snapshot.collapsedWorkspaceIds !== collapsedWorkspaceIds || snapshot.workspaceColorSlots !== workspaceColorSlots) {
+      snapshot = {
+        restoringTabIds, restoringPanelIds, tabs: sameTabs ? snapshot.tabs : tabs, activeId, refreshableId, workspaces: choices,
+        collapsedWorkspaceIds, workspaceColorSlots,
+      }
+      for (const notify of listeners) notify()
     }
-    for (const notify of listeners) notify()
+    for (const notify of workspaceSessionListeners) notify()
   }
 
   function schedule(): void {
@@ -788,10 +871,14 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
     sync()
   }
 
-  async function create(): Promise<void> {
+  async function create(workspaceId?: string): Promise<void> {
     if (disposed) return
     const list = sessions.list.getSnapshot()
-    const target = defaultWorkspace(currentSession(list, hostActive), list, workspaces.list.getSnapshot())
+    const work = workspaces.list.getSnapshot()
+    if (workspaceId !== undefined && !work.items.some(item => item.workspaceId === workspaceId)) {
+      throw new Error('The selected workspace is no longer available.')
+    }
+    const target = workspaceId ?? defaultWorkspace(currentSession(list, hostActive), list, work)
     const navigation = layout.beginNavigation()
     const order = ++nextCreation
     pendingCreations++
@@ -815,6 +902,15 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
 
   return {
     getSnapshot: () => snapshot,
+    getWorkspaceSessions,
+    subscribeWorkspaceSessions(notify) {
+      if (disposed) return () => {}
+      workspaceSessionListeners.add(notify)
+      return () => {
+        workspaceSessionListeners.delete(notify)
+        if (!workspaceSessionListeners.size) workspaceSessionCache.clear()
+      }
+    },
     subscribe: notify => {
       if (disposed) return () => {}
       listeners.add(notify)
@@ -838,6 +934,18 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
         schedule()
       }
     },
+    followPendingInteractions(source) {
+      if (disposed) return () => {}
+      pendingSource = source
+      const stop = source.subscribe(schedule)
+      sync()
+      return () => {
+        stop()
+        if (pendingSource !== source) return
+        pendingSource = undefined
+        schedule()
+      }
+    },
     dispose() {
       if (disposed) return
       disposed = true
@@ -846,6 +954,8 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
       refreshWatch = undefined
       for (const stop of stops) stop()
       listeners.clear()
+      workspaceSessionListeners.clear()
+      workspaceSessionCache.clear()
       for (const ref of references.values()) ref.release()
       references.clear()
     },
