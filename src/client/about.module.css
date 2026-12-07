@@ -170,7 +170,6 @@
 .recommend {
   container-type: inline-size;
   padding-block-start: 12px;
-  border-block-start: 1px solid var(--about-edge);
 }
 
 .pluginList {
