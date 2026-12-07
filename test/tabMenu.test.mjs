@@ -144,9 +144,11 @@ test('pin concealment runs for a tab menu and not for the sidebar menu', () => {
     },
   })
   const detach = bridge.attach(host)
+  assert.equal(bridge.isOpen(), false)
   assert.equal(watches.length, 0)
 
   host.setActive({ kind: 'session', value: { sessionId: 'a', source: 'dsh-tab-bar' } })
+  assert.equal(bridge.isOpen(), true)
   assert.equal(watches.length, 1)
   assert.deepEqual(watches[0].labels, ['置顶会话'])
 
@@ -154,9 +156,16 @@ test('pin concealment runs for a tab menu and not for the sidebar menu', () => {
   assert.equal(watches[0].stopped, true)
   assert.equal(watches.length, 1)
 
+  host.setActive({ kind: 'workspace', value: { workspaceId: 'b', path: '/b', displayTitle: 'B' } })
+  assert.equal(bridge.isOpen(), true)
+  assert.equal(watches.length, 1)
+  host.close()
+  assert.equal(bridge.isOpen(), false)
+
   host.setActive({ kind: 'session', value: { sessionId: 'b', source: 'dsh-tab-bar' } })
   assert.equal(watches.length, 2)
   detach()
+  assert.equal(bridge.isOpen(), false)
   assert.equal(watches[1].stopped, true)
   assert.equal(host.contributions.length, 0)
 })

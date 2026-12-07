@@ -1,7 +1,7 @@
 import { useId, useRef, useSyncExternalStore, type DOMAttributes, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
-import tabMark from '../../docs/tab-mark-index.png'
+import tabMark from '../../docs/tab-mark-blue-white.png'
 import type { TabKey } from './locales.ts'
 import { TIMELINE_PACKAGE, type TimelineInstaller } from './timelineInstaller.ts'
 import css from './about.module.css'
@@ -143,7 +143,10 @@ export function AboutButton({ t, hint, hideHint, installer }: {
       >
         <header className={css.header}>
           <img className={css.mark} src={tabMark} alt="" width={40} height={40} />
-          <h2 id={title}>{t('about.title')}</h2>
+          <div className={css.titles}>
+            <h2 id={title}>{t('about.title')}</h2>
+            <span className={css.packageName}>dsh-tab-bar</span>
+          </div>
           <button className={css.close} type="button" aria-label={t('about.close')} title={t('about.close')}
             onClick={() => dialog.current?.close()}
           >

@@ -80,6 +80,8 @@ export interface TabMenuOptions {
     watchPin?: (labels: () => readonly string[]) => () => void;
 }
 export interface TabMenuBridge {
+    /** Prevent a group hover preview from covering an active host menu. */
+    isOpen(): boolean;
     /** Open the shared menu for a tab. Returns false when the host has none. */
     open(sessionId: string, displayTitle: string, point: {
         readonly x: number;

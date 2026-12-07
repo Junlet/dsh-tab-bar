@@ -206,6 +206,8 @@ export interface TabMenuOptions {
 }
 
 export interface TabMenuBridge {
+  /** Prevent a group hover preview from covering an active host menu. */
+  isOpen(): boolean
   /** Open the shared menu for a tab. Returns false when the host has none. */
   open(sessionId: string, displayTitle: string, point: { readonly x: number, readonly y: number }): boolean
   /** Supply the strip's actions and the source that updates them while a menu is open. */
@@ -218,6 +220,7 @@ export function createTabMenuBridge(options?: TabMenuOptions): TabMenuBridge {
   let host: HostContextMenus | undefined
   let provider: TabMenuProvider | undefined
   return {
+    isOpen: () => host?.active?.getSnapshot() != null,
     open(sessionId, displayTitle, point) {
       if (!host) return false
       host.open({ kind: 'session', value: { sessionId, displayTitle, source: SOURCE } }, point)

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./docs/tab-mark-index.png" alt="Tab plugin logo" width="96" height="96">
+<img src="./docs/tab-mark-blue-white.png" alt="Tab plugin logo" width="96" height="96">
 
 # dsh-tab-bar
 
@@ -26,6 +26,8 @@ While a long reply is being generated, click **+** at the top of the conversatio
 Both theme screenshots show version 0.1.7. [Light mode](./docs/session-tabs.png) · [Dark mode](./docs/session-tabs-dark.png)
 
 ## ✨ Features
+
+- **Manage a workspace** — On DSH versions with a shared workspace menu, right-click the group name or focus it and press Shift+F10. The sidebar menu offers the actions available for that workspace, including renaming it, revealing its folder, archiving its sessions, and deleting it.
 
 - **Switch conversations** — Click a conversation in the DSH sidebar to open it in a tab. If its tab is already open, DSH selects it. Click any tab to return to that conversation.
 - **Compact conversation header** — Views such as Chat and Trajectory sit on the left, with the mode label and existing tools on the right. They share one row when space allows. The active tab shows the session name. The header no longer repeats it, and the session context menu moves to the tab. Child sessions retain their native breadcrumbs.

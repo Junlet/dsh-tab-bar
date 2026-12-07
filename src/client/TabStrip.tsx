@@ -10,7 +10,7 @@ import { NavigationIcon, type NavigationTab, type NavigationTabs } from './navig
 import type { TimelineInstaller } from './timelineInstaller.ts'
 import { npmPluginUrl, type PluginUpdateStore } from './updates.ts'
 import { TabSurface } from './TabSurface.tsx'
-import { WorkspaceGroup } from './WorkspaceGroup.tsx'
+import { WorkspaceGroup, type WorkspaceContextMenu } from './WorkspaceGroup.tsx'
 import { animateTabLanding, sidebarWorkspaceDrop, startTabPointerDrag } from './tabDrag.ts'
 import type { TabMenuAction, TabMenuBridge } from './tabMenu.ts'
 import { workspaceColor, workspaceInk, workspaceLine } from './workspaceColor.ts'
@@ -127,6 +127,7 @@ function useTabMount(navigationPage: boolean): { seat: HTMLDivElement } | null {
 }
 
 export interface TabStripProps extends Pick<PropsRuntime<'shell.overlay'>, 'usePanelInfo'> {
+  useContextMenu?: () => WorkspaceContextMenu | undefined
   controller: TabController
   menu: TabMenuBridge
   installer: TimelineInstaller
@@ -135,7 +136,10 @@ export interface TabStripProps extends Pick<PropsRuntime<'shell.overlay'>, 'useP
   t: Translate<TabKey>
 }
 
-export function TabStrip({ controller, menu, installer, updates, navigation, t, usePanelInfo }: TabStripProps) {
+const noContextMenu = () => undefined
+
+export function TabStrip({ controller, menu, installer, updates, navigation, t, usePanelInfo, useContextMenu = noContextMenu }: TabStripProps) {
+  const contextMenu = useContextMenu()
   const panelId = usePanelInfo(panel => panel.activePanelId)
   useLayoutEffect(() => {
     controller.observePanel(panelId)
@@ -151,11 +155,11 @@ export function TabStrip({ controller, menu, installer, updates, navigation, t, 
     : panelTabs, [panelTabs, restoringPanelIds])
   if ((!snapshot.restoringTabIds && !snapshot.tabs.length && !panelTabs.length) || (navigationPage && !activePanel)) return null
   return <OpenTabStrip controller={controller} menu={menu} installer={installer} updates={updates}
-    navigation={navigation} t={t} snapshot={snapshot} panelTabs={visiblePanels} activePanel={activePanel} />
+    navigation={navigation} t={t} snapshot={snapshot} panelTabs={visiblePanels} activePanel={activePanel} contextMenu={contextMenu} />
 }
 
-function OpenTabStrip({ controller, menu: menuBridge, installer, updates, navigation, t, snapshot, panelTabs, activePanel }:
-Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readonly NavigationTab[], activePanel?: NavigationTab }) {
+function OpenTabStrip({ controller, menu: menuBridge, installer, updates, navigation, t, snapshot, panelTabs, activePanel, contextMenu }:
+Omit<TabStripProps, 'usePanelInfo' | 'useContextMenu'> & { snapshot: TabSnapshot, panelTabs: readonly NavigationTab[], activePanel?: NavigationTab, contextMenu?: WorkspaceContextMenu }) {
   const attachment = useTabMount(activePanel !== undefined)
   const mount = attachment?.seat ?? null
   const availableVersion = useSyncExternalStore(updates.subscribe, updates.getSnapshot)
@@ -753,7 +757,8 @@ Omit<TabStripProps, 'usePanelInfo'> & { snapshot: TabSnapshot, panelTabs: readon
           const groupStyle = workspaceStyle(workspaceId)
           return <Fragment key={workspaceId}>
             <div className={css.groupControls} style={groupStyle} role="presentation" data-workspace-id={workspaceId}>
-              <WorkspaceGroup workspaceId={workspaceId} name={name} openTabs={members}
+              <WorkspaceGroup workspaceId={workspaceId} name={name} path={workspace?.path} openTabs={members}
+                contextMenu={contextMenu} isContextMenuOpen={menuBridge.isOpen}
                 collapsed={collapsed.has(workspaceId)} activeId={activePanel ? null : sessionId}
                 previewOpen={previewWorkspaceId === workspaceId} setPreviewOpen={setPreviewWorkspaceId}
                 controller={controller} t={t} onOpen={open} onCreate={create}

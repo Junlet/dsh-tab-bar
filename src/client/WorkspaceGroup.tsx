@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type HTMLAttributes, type KeyboardEvent, type SetStateAction } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import * as primitives from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -14,9 +14,22 @@ const { PlusIcon, ReferenceIcon } = resolveWorkspaceIcons(primitives)
 const windowSize = 40
 const overscan = 8
 
+type TriggerProps = Pick<HTMLAttributes<HTMLButtonElement>, 'onContextMenu' | 'onKeyDown' | 'tabIndex'>
+
+// The shared menu bindings are supplied by the 0.2 host as a root slot prop.
+export interface WorkspaceContextMenu {
+  getTriggerProps(target: () => {
+    kind: 'workspace'
+    value: { workspaceId: string, path: string, displayTitle: string }
+  }, handlers: TriggerProps): TriggerProps
+}
+
 interface WorkspaceGroupProps {
   workspaceId: string
   name: string
+  path?: string
+  contextMenu?: WorkspaceContextMenu
+  isContextMenuOpen: () => boolean
   openTabs: readonly SessionTab[]
   collapsed: boolean
   activeId: string | null
@@ -132,7 +145,7 @@ Pick<WorkspaceGroupProps, 'controller' | 'workspaceId' | 'openTabs' | 'activeId'
   </div>
 }
 
-export function WorkspaceGroup({ workspaceId, name, openTabs, collapsed, activeId, controller, t, previewOpen,
+export function WorkspaceGroup({ workspaceId, name, path, contextMenu, isContextMenuOpen, openTabs, collapsed, activeId, controller, t, previewOpen,
   setPreviewOpen, onToggle, onOpen, onCreate }: WorkspaceGroupProps) {
   const count = openTabs.length
   const anchor = useRef<HTMLButtonElement>(null)
@@ -220,7 +233,7 @@ export function WorkspaceGroup({ workspaceId, name, openTabs, collapsed, activeI
 
   function show(keyboard: boolean) {
     const button = anchor.current
-    if (!button?.isConnected || button.closest('[data-reordering]')) return
+    if (!button?.isConnected || button.closest('[data-reordering]') || isContextMenuOpen()) return
     if (keyboard && previewOpen) {
       panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
     } else {
@@ -264,10 +277,27 @@ export function WorkspaceGroup({ workspaceId, name, openTabs, collapsed, activeI
   }
 
   const action = collapsed ? t('group.expand', { name, count: String(count) }) : t('group.collapse', { name })
+  const previewKeys: TriggerProps = {
+    onKeyDown(event) {
+      if (event.key !== 'ArrowDown') return
+      event.preventDefault()
+      event.stopPropagation()
+      window.clearTimeout(timer.current)
+      show(true)
+    },
+  }
+  const hasContextMenu = contextMenu !== undefined && path !== undefined
+  const triggerProps = hasContextMenu ? contextMenu.getTriggerProps(() => {
+    // Capture the clicked group and dismiss any session preview when the host accepts the gesture.
+    window.clearTimeout(timer.current)
+    setPreviewOpen(null)
+    return { kind: 'workspace', value: { workspaceId, path, displayTitle: name } }
+  }, previewKeys) : previewKeys
   return <>
     <button ref={anchor} className={tabs.groupHeader} type="button" data-dsh-tab-bar="group"
       aria-expanded={previewOpen} aria-label={action} aria-haspopup="dialog" aria-controls={previewOpen ? panelId : undefined}
-      aria-keyshortcuts="ArrowDown"
+      aria-keyshortcuts={hasContextMenu ? 'ArrowDown Shift+F10 ContextMenu' : 'ArrowDown'}
+      {...triggerProps}
       onPointerEnter={event => {
         window.clearTimeout(timer.current)
         if (event.pointerType === 'mouse' && !event.buttons && !previewOpen) {
@@ -275,13 +305,6 @@ export function WorkspaceGroup({ workspaceId, name, openTabs, collapsed, activeI
         }
       }}
       onPointerLeave={leave} onPointerDown={dismiss}
-      onKeyDown={event => {
-        if (event.key !== 'ArrowDown') return
-        event.preventDefault()
-        event.stopPropagation()
-        window.clearTimeout(timer.current)
-        show(true)
-      }}
       onClick={() => { dismiss(); onToggle() }}>
       <span className={tabs.groupName}>{name}</span>
       {collapsed && <span className={tabs.groupCount} data-group-count="">{count}</span>}
