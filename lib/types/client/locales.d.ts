@@ -30,6 +30,7 @@ export declare const zh: {
     readonly 'about.description': "像浏览器一样，每个会话一个标签，高效切换。";
     readonly 'about.close': "关闭介绍";
     readonly 'about.github': "GitHub 开源";
+    readonly 'about.star': "给个Star🌟";
     readonly 'about.authorPlugins': "作者的其他插件";
     readonly 'about.pluginGuide': "安装说明";
     readonly 'about.pluginActionLabel': "{name} · {action}";
