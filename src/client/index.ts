@@ -21,6 +21,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 export const inject = ['slots', 'locale', 'sessions', 'workspaces', 'uiWorkspace', 'layout']
 
+/** Optional handshake with dsh-session-map: open one Session in its own tab. */
+const OPEN_IN_NEW_TAB_EVENT = 'dsh-session-map:open-in-new-tab'
+/** Optional handshake with dsh-session-map: close a Session's page before deletion. */
+const CLOSE_TAB_EVENT = 'dsh-session-map:close-tab'
+
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-tab-bar: locale')
   const installer = createTimelineInstaller(ctx)
@@ -30,6 +35,23 @@ export function apply(ctx: Context): void {
     // Register the panel before the controller restores a saved empty view.
     const removeEmptyPanel = ctx.slots.register({ name: 'main', key: EMPTY_PANEL_ID, locale: NS }, EmptyPanel)
     const controller = createTabController(ctx, navigation)
+    // The Session map emits this only when the reader picks "open in a new
+    // tab"; without this listener that plugin falls back to a normal open.
+    const onOpenInNewTab = (event: Event): void => {
+      const detail = (event as CustomEvent<{ sessionId?: unknown }>).detail
+      const sessionId = detail && typeof detail === 'object' ? detail.sessionId : undefined
+      if (typeof sessionId !== 'string' || sessionId === '') return
+      event.preventDefault()
+      controller.openDetached(sessionId)
+    }
+    const onCloseTab = (event: Event): void => {
+      const detail = (event as CustomEvent<{ sessionId?: unknown }>).detail
+      const sessionId = detail && typeof detail === 'object' ? detail.sessionId : undefined
+      if (typeof sessionId !== 'string' || sessionId === '') return
+      controller.closeForSession(sessionId)
+    }
+    window.addEventListener(OPEN_IN_NEW_TAB_EVENT, onOpenInNewTab)
+    window.addEventListener(CLOSE_TAB_EVENT, onCloseTab)
     const status = ctx.inject(['uiSession'], inner => {
       // Early 0.2 exposes the table directly. Later hosts manage it as a separate service.
       const follow = (owner: Context, source: SessionStatusSource): void => {
@@ -81,6 +103,8 @@ export function apply(ctx: Context): void {
       name: 'shell.overlay', id: 'dsh-tab-bar', locale: NS, inject: () => ({ controller, menu, installer, updates, navigation }),
     }, TabStrip))
     return () => {
+      window.removeEventListener(OPEN_IN_NEW_TAB_EVENT, onOpenInNewTab)
+      window.removeEventListener(CLOSE_TAB_EVENT, onCloseTab)
       removeTabStrip()
       removeWorkspaceLabel()
       void sharedMenu.dispose()

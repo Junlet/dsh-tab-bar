@@ -49,8 +49,12 @@ export interface TabController {
     subscribeWorkspaceSessions(notify: () => void): () => void;
     getWorkspaceSessions(workspaceId: string): readonly WorkspaceSession[];
     observePanel(id: string | null): void;
-    /** A newly forked session opens immediately after its source tab, if still open. */
+    /** A newly forked session joins its tree's single tab (replacing the visible branch). */
     open(id: string, forkedFrom?: string): void;
+    /** Break one Session out into a tab page of its own. */
+    openDetached(id: string): void;
+    /** Close the page representing one Session, if it has one. */
+    closeForSession(id: string): void;
     canRefresh(id: string): boolean;
     refresh(id: string): Promise<void>;
     close(id: string): void;

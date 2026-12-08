@@ -547,14 +547,15 @@ for (const modern of [false, true]) {
     assert.equal(c.getSnapshot().tabs[1].title,'Renamed')
     h.wsList.set({ ...h.wsList.getSnapshot(), archivedSessionIds:['c'] })
     await flush()
-    assert.deepEqual(ids(c), ['a'])
+    // Archiving is a directory-grouping action: the tab stays until closed by hand.
+    assert.deepEqual(ids(c), ['c','a'])
     c.close('a')
     c.dispose()
     c = mount(h)
-    assert.deepEqual(ids(c), [])
+    assert.deepEqual(ids(c), ['c'])
     h.open('a')
     await flush()
-    assert.deepEqual(ids(c), ['a'])
+    assert.deepEqual(ids(c), ['c','a'])
     c.dispose()
   })
 
@@ -620,14 +621,15 @@ test('moving a tab preserves the selected session and restores the new order aft
   c.dispose()
 })
 
-test('closing the active tab skips a neighbor that the sidebar just archived', () => {
+test('closing the active tab keeps a neighbor that the sidebar just archived', () => {
   const h = host(false)
   const c = mount(h)
   for (const id of ['a', 'b', 'c', 'a']) c.open(id)
   h.wsList.set({ ...h.wsList.getSnapshot(), archivedSessionIds: ['b'] })
   c.close('a')
-  assert.deepEqual(ids(c), ['c'])
-  assert.equal(c.getSnapshot().activeId, 'c')
+  // b keeps its tab, so closing a lands on b instead of skipping to c.
+  assert.deepEqual(ids(c), ['b','c'])
+  assert.equal(c.getSnapshot().activeId, 'b')
   c.dispose()
 })
 
@@ -1274,19 +1276,17 @@ for (const modern of [false, true]) {
     c.dispose()
   })
 
-  test(version + ' keeps the empty panel when every tab in an old filtered window has been removed', () => {
+  test(version + ' keeps an archived tab from an old filtered window', () => {
     const h = projectWindow(modern)
     const key = 'dsh-tab-bar.window.v1'
     h.data.set(key, JSON.stringify({ ids: ['api', 'gone'], empty: true, scope: 'board' }))
     h.wsList.set({ ...h.wsList.getSnapshot(), archivedSessionIds: ['api'] })
     h.open('chart')
     const c = mount(h)
-    assert.deepEqual(ids(c), [])
-    assert.equal(c.getSnapshot().activeId, null)
-    assert.equal(h.panel.getSnapshot().activePanelId, EMPTY_PANEL_ID)
+    // Archiving no longer removes a tab; only a Session missing from the catalog is dropped.
+    assert.deepEqual(ids(c), ['api'])
     const saved = JSON.parse(h.data.get(key))
-    assert.deepEqual(saved.ids, [])
-    assert.equal(saved.empty, true)
+    assert.deepEqual(saved.ids, ['api'])
     assert.equal(Object.hasOwn(saved, 'scope'), false)
     c.dispose()
   })
@@ -1549,6 +1549,42 @@ test('a fork opens beside its background source while workspace membership catch
   c.dispose()
 })
 
+test('one tab follows a main conversation and its forks, and a detached branch gets its own page', () => {
+  const h = host(true, ['root', 'branch', 'sibling', 'other'])
+  h.row('branch', { parentId: 'root' })
+  h.row('sibling', { parentId: 'root' })
+  const c = mount(h)
+  c.open('root')
+  assert.deepEqual(ids(c), ['root'])
+  c.open('branch')
+  assert.deepEqual(ids(c), ['branch'])
+  c.open('root')
+  assert.deepEqual(ids(c), ['root'])
+  c.open('other')
+  assert.deepEqual(ids(c), ['root', 'other'])
+
+  // Detaching the visible branch restores the main conversation's tab and
+  // appends the branch as its own page.
+  c.open('branch')
+  assert.deepEqual(ids(c), ['branch', 'other'])
+  c.openDetached('branch')
+  assert.deepEqual(ids(c), ['root', 'other', 'branch'])
+  assert.equal(c.getSnapshot().activeId, 'branch')
+
+  // Other branches still use the main conversation's single page.
+  c.open('sibling')
+  assert.deepEqual(ids(c), ['sibling', 'other', 'branch'])
+  c.open('branch')
+  assert.deepEqual(ids(c), ['sibling', 'other', 'branch'])
+
+  // Closing the detached page puts the branch back under the main tab.
+  c.close('branch')
+  assert.deepEqual(ids(c), ['sibling', 'other'])
+  c.open('branch')
+  assert.deepEqual(ids(c), ['branch', 'other'])
+  c.dispose()
+})
+
 test('a fork whose source tab closed before it finished still opens without restoring the source', () => {
   const h = host(true, ['a', 'b', 'fork'])
   const c = mount(h)
@@ -1661,8 +1697,10 @@ test('a cwd or ordinary fork cannot claim workspace membership; a subagent inher
   h.row('child', { parentId: 'parent', origin: 'subagent' })
   const c = mount(h)
   for (const id of ['parent', 'loose', 'fork', 'child']) c.open(id)
+  // The ordinary fork shares its main conversation's single tab, while the
+  // subagent keeps a page of its own.
   assert.deepEqual(c.getSnapshot().tabs.map(t => [t.id, t.workspaceId]), [
-    ['parent', 'known'], ['child', 'known'], ['loose', ''], ['fork', ''],
+    ['child', 'known'], ['fork', ''], ['loose', ''],
   ])
   c.open('loose')
   assert.equal(c.getSnapshot().tabs.at(-1).workspaceId, '')

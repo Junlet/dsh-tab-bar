@@ -3,6 +3,10 @@ import type { NavigationTabs } from './navigationTabs.tsx'
 
 export const EMPTY_PANEL_ID = 'dsh-tab-bar-empty'
 const STORAGE_KEY = 'dsh-tab-bar.window.v1'
+// Sessions the reader explicitly broke out of their tree into a tab of their
+// own. Kept per window: closing the tab (or restarting the browser) puts the
+// Session back under its main conversation's single tab.
+const DETACHED_KEY = 'dsh-tab-bar.detached.v1'
 const PANEL_RESTORE_WAIT_MS = 500
 const PANEL_CATALOG_WAIT_LIMIT_MS = 3000
 
@@ -56,8 +60,12 @@ export interface TabController {
   subscribeWorkspaceSessions(notify: () => void): () => void
   getWorkspaceSessions(workspaceId: string): readonly WorkspaceSession[]
   observePanel(id: string | null): void
-  /** A newly forked session opens immediately after its source tab, if still open. */
+  /** A newly forked session joins its tree's single tab (replacing the visible branch). */
   open(id: string, forkedFrom?: string): void
+  /** Break one Session out into a tab page of its own. */
+  openDetached(id: string): void
+  /** Close the page representing one Session, if it has one. */
+  closeForSession(id: string): void
   canRefresh(id: string): boolean
   refresh(id: string): Promise<void>
   close(id: string): void
@@ -231,6 +239,88 @@ function readWindow(): SavedWindow {
   return { ids: [], empty: false, restoreSelection: false, recent: [], collapsedWorkspaceIds: [], pendingOwners: new Map(), unread: new Set() }
 }
 
+function readDetached(): Set<string> {
+  try {
+    const value: unknown = JSON.parse(sessionStorage.getItem(DETACHED_KEY) ?? 'null')
+    if (!Array.isArray(value)) return new Set()
+    return new Set(value.filter((id): id is string => typeof id === 'string' && id !== ''))
+  } catch {
+    return new Set()
+  }
+}
+
+function writeDetached(ids: ReadonlySet<string>): void {
+  try {
+    sessionStorage.setItem(DETACHED_KEY, JSON.stringify([...ids]))
+  } catch { /* Window storage may be unavailable. */ }
+}
+
+/**
+ * The ordinary Session at the top of a fork tree. A parent that is not in the
+ * catalog stops the walk, so unrelated imports never collapse into one tab.
+ * @param id - the Session to place.
+ * @param byId - the loaded Session rows.
+ * @returns the tree root's id, or the Session itself for a root.
+ */
+function treeRootOf(id: string, byId: SessionList['byId']): string {
+  let key = id
+  let row = byId[key]
+  const seen = new Set<string>()
+  while (row?.parentId && !seen.has(key)) {
+    seen.add(key)
+    const parent = byId[row.parentId]
+    if (!parent) break
+    key = row.parentId
+    row = parent
+  }
+  return key
+}
+
+/**
+ * Identity of the tab page a Session belongs to. A detached Session is its own
+ * page; everything else collapses into its fork tree's single page.
+ * @param id - the Session to place.
+ * @param byId - the loaded Session rows.
+ * @param detached - the Sessions broken out of their trees.
+ * @returns the tab-page key.
+ */
+function tabPageKeyOf(id: string, byId: SessionList['byId'], detached: ReadonlySet<string>): string {
+  if (detached.has(id)) return 'detached:' + id
+  // Subagents are implementation detail, not branches the reader navigates;
+  // if one is opened it gets its own page instead of joining the tree's tab.
+  if (byId[id]?.origin === 'subagent') return 'own:' + id
+  return 'tree:' + treeRootOf(id, byId)
+}
+
+/**
+ * Keep at most one representative per tab page, preserving strip order.
+ * @param ids - the open Session ids in strip order.
+ * @param byId - the loaded Session rows.
+ * @param detached - the Sessions broken out of their trees.
+ * @param current - the Session on screen, preferred as its page's representative.
+ * @returns the deduplicated ids.
+ */
+function collapseTabPages(
+  ids: readonly string[],
+  byId: SessionList['byId'],
+  detached: ReadonlySet<string>,
+  current: string | null,
+): string[] {
+  const pageIndex = new Map<string, number>()
+  const next: string[] = []
+  for (const id of ids) {
+    const key = tabPageKeyOf(id, byId, detached)
+    const at = pageIndex.get(key)
+    if (at === undefined) {
+      pageIndex.set(key, next.length)
+      next.push(id)
+    } else if (id === current) {
+      next[at] = id
+    }
+  }
+  return next
+}
+
 function sessionTitle(row: SessionRow | undefined): string {
   return row?.title?.trim() || (!row?.blank && row?.displayTitle !== row?.id ? row?.displayTitle ?? '' : '')
 }
@@ -285,6 +375,7 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
   const conversationService = () => ctx.get ? ctx.get('conversation') as Host['conversation'] : host.conversation
   const saved = readWindow()
   let { ids, empty, restoreSelection, recent, collapsedWorkspaceIds } = saved
+  let detached = readDetached()
   let workspaceColorSlots: ReadonlyMap<string, number> = new Map()
   const { pendingOwners } = saved
   // Hosts without a shared read state: tabs whose run ended while another tab was selected.
@@ -460,8 +551,20 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
       collapsedWorkspaceIds = collapsedWorkspaceIds.filter(id => groupOrder.has(id))
     }
 
-    const archived = new Set(work.archivedSessionIds)
-    if (list.phase === 'ready') ids = ids.filter(id => list.byId[id] && !archived.has(id))
+    // Archiving is a directory-grouping action, not a tab action: an archived
+    // Session keeps its tab until the reader closes it.
+    if (list.phase === 'ready') ids = ids.filter(id => list.byId[id])
+    const current = currentSession(list, hostActive)
+    hostActive = current
+    if (list.phase === 'ready') {
+      // A Session closed elsewhere no longer has a detached page.
+      const live = detached
+      detached = new Set([...detached].filter(id => list.byId[id] !== undefined))
+      if (detached.size !== live.size) writeDetached(detached)
+      // Restored windows may predate tree grouping, and the active Session must
+      // win the visible tab when several Sessions of one tree are open.
+      ids = collapseTabPages(ids, list.byId, detached, current)
+    }
     const openIds = new Set(ids)
     recent = recent.filter(id => openIds.has(id))
     for (const [id, owner] of pendingOwners) {
@@ -469,11 +572,9 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
         pendingOwners.delete(id)
       }
     }
-    const current = currentSession(list, hostActive)
-    hostActive = current
     const panel = activePanel()
     if (empty && current && panel === null && !restoreSelection) empty = false
-    const selected = !empty && current && list.byId[current] && !archived.has(current) ? current : null
+    const selected = !empty && current && list.byId[current] ? current : null
 
     if (restoreSelection && ready) {
       restoreSelection = false
@@ -502,8 +603,19 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
         previousGroupSelection = selected
       }
       if (!openIds.has(selected)) {
-        ids.push(selected)
-        openIds.add(selected)
+        // A tree owns one tab page: the visible branch replaces the previous
+        // representative in place instead of growing a tab per branch.
+        const key = tabPageKeyOf(selected, list.byId, detached)
+        const at = ids.findIndex(id => tabPageKeyOf(id, list.byId, detached) === key)
+        if (at >= 0) {
+          const previous = ids[at]
+          ids[at] = selected
+          openIds.delete(previous)
+          openIds.add(selected)
+        } else {
+          ids.push(selected)
+          openIds.add(selected)
+        }
       }
       if (recent[0] !== selected) recent = [selected, ...recent.filter(id => id !== selected)]
     } else if (ready && empty) {
@@ -613,17 +725,52 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
   function open(id: string, forkedFrom?: string): void {
     if (disposed) return
     navigate(id)
+    const list = sessions.list.getSnapshot()
     if (forkedFrom && forkedFrom !== id) {
-      const others = ids.filter(other => other !== id)
-      const sourceIndex = others.indexOf(forkedFrom)
-      if (sourceIndex >= 0) {
-        others.splice(sourceIndex + 1, 0, id)
-        ids = others
-        // The fork is published before its workspace membership feed necessarily arrives.
-        const workspace = ownerOf(forkedFrom, sessions.list.getSnapshot())
-        if (workspace) pendingOwners.set(id, workspace)
+      // The fork is published before its workspace membership feed necessarily arrives.
+      const workspace = ownerOf(forkedFrom, list)
+      if (workspace) pendingOwners.set(id, workspace)
+      // Older hosts publish the child before its parent link. Until the link
+      // exists, keep the historical "right after the source" placement; a
+      // later sync collapses it into the tree's single page once parentId lands.
+      if (!list.byId[id]?.parentId) {
+        const others = ids.filter(other => other !== id)
+        const sourceIndex = others.indexOf(forkedFrom)
+        if (sourceIndex >= 0) {
+          others.splice(sourceIndex + 1, 0, id)
+          ids = others
+        }
       }
     }
+    // sync() replaces its tree's representative in place, so a fork keeps the
+    // single tab page of the main conversation it branched from.
+    sync()
+  }
+
+  function closeForSession(id: string): void {
+    if (disposed || !ids.includes(id)) return
+    close(id)
+  }
+
+  function openDetached(id: string): void {
+    if (disposed) return
+    const list = sessions.list.getSnapshot()
+    // Breaking the branch that currently represents its tree should leave the
+    // main conversation's tab in place, so restore the root there first.
+    if (!detached.has(id) && ids.includes(id)) {
+      const root = treeRootOf(id, list.byId)
+      const archived = new Set(workspaces.list.getSnapshot().archivedSessionIds)
+      if (root !== id && list.byId[root] && !archived.has(root)
+        && !ids.some(other => other !== id && tabPageKeyOf(other, list.byId, detached) === 'tree:' + root)) {
+        ids = ids.map(open => open === id ? root : open)
+      }
+    }
+    if (!detached.has(id)) {
+      detached.add(id)
+      writeDetached(detached)
+    }
+    if (!ids.includes(id)) ids.push(id)
+    navigate(id)
     sync()
   }
 
@@ -711,6 +858,7 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
       previousGroupSelection = target
       navigate(target, true)
     }
+    if (detached.delete(id)) writeDetached(detached)
     ids = ids.filter(candidate => candidate !== id)
     sync()
   }
@@ -921,7 +1069,7 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
       observedPanel = id
       schedule()
     },
-    open, canRefresh, refresh, close, closeToRight, move, canMoveBlank, moveBlank, toggleGroup, create,
+    open, openDetached, closeForSession, canRefresh, refresh, close, closeToRight, move, canMoveBlank, moveBlank, toggleGroup, create,
     followStatus(source) {
       if (disposed) return () => {}
       statusSource = source
