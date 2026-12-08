@@ -51,6 +51,8 @@ export interface TabController {
     observePanel(id: string | null): void;
     /** A newly forked session joins its tree's single tab (replacing the visible branch). */
     open(id: string, forkedFrom?: string): void;
+    /** Show a Session in the page already on screen instead of growing another tab. */
+    openInCurrentTab(id: string): void;
     /** Break one Session out into a tab page of its own. */
     openDetached(id: string): void;
     /** Close the page representing one Session, if it has one. */

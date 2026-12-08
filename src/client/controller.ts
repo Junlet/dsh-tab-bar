@@ -62,6 +62,8 @@ export interface TabController {
   observePanel(id: string | null): void
   /** A newly forked session joins its tree's single tab (replacing the visible branch). */
   open(id: string, forkedFrom?: string): void
+  /** Show a Session in the page already on screen instead of growing another tab. */
+  openInCurrentTab(id: string): void
   /** Break one Session out into a tab page of its own. */
   openDetached(id: string): void
   /** Close the page representing one Session, if it has one. */
@@ -747,6 +749,34 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
     sync()
   }
 
+  /**
+   * Show a Session in the page that is already on screen.
+   *
+   * A double-click jump in dsh-session-map reads as "move this window", not
+   * "open another one", so the target takes the active page's slot in the
+   * strip. Sessions of the same fork tree already collapse into one page inside
+   * sync(); a target from another tree keeps that slot instead of growing a
+   * tab, and a target that already owns a page is simply activated.
+   * @param id - the Session to show in place.
+   */
+  function openInCurrentTab(id: string): void {
+    if (disposed) return
+    const list = sessions.list.getSnapshot()
+    if (!list.byId[id]) return
+    const active = snapshot.activeId
+    if (active !== null && active !== id && ids.includes(active) && !ids.includes(id)) {
+      ids = ids.map(open => (open === active ? id : open))
+      // The slot stays a single page: a detached predecessor goes back to its
+      // own tree instead of leaving the target permanently detached.
+      if (detached.has(active)) {
+        detached.delete(active)
+        writeDetached(detached)
+      }
+    }
+    navigate(id)
+    sync()
+  }
+
   function closeForSession(id: string): void {
     if (disposed || !ids.includes(id)) return
     close(id)
@@ -1069,7 +1099,7 @@ export function createTabController(ctx: Context, navigation?: Pick<NavigationTa
       observedPanel = id
       schedule()
     },
-    open, openDetached, closeForSession, canRefresh, refresh, close, closeToRight, move, canMoveBlank, moveBlank, toggleGroup, create,
+    open, openInCurrentTab, openDetached, closeForSession, canRefresh, refresh, close, closeToRight, move, canMoveBlank, moveBlank, toggleGroup, create,
     followStatus(source) {
       if (disposed) return () => {}
       statusSource = source

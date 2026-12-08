@@ -23,6 +23,8 @@ export const inject = ['slots', 'locale', 'sessions', 'workspaces', 'uiWorkspace
 
 /** Optional handshake with dsh-session-map: open one Session in its own tab. */
 const OPEN_IN_NEW_TAB_EVENT = 'dsh-session-map:open-in-new-tab'
+/** Optional handshake with dsh-session-map: reuse the tab page already on screen. */
+const OPEN_IN_CURRENT_TAB_EVENT = 'dsh-session-map:open-in-current-tab'
 /** Optional handshake with dsh-session-map: close a Session's page before deletion. */
 const CLOSE_TAB_EVENT = 'dsh-session-map:close-tab'
 
@@ -44,6 +46,13 @@ export function apply(ctx: Context): void {
       event.preventDefault()
       controller.openDetached(sessionId)
     }
+    const onOpenInCurrentTab = (event: Event): void => {
+      const detail = (event as CustomEvent<{ sessionId?: unknown }>).detail
+      const sessionId = detail && typeof detail === 'object' ? detail.sessionId : undefined
+      if (typeof sessionId !== 'string' || sessionId === '') return
+      event.preventDefault()
+      controller.openInCurrentTab(sessionId)
+    }
     const onCloseTab = (event: Event): void => {
       const detail = (event as CustomEvent<{ sessionId?: unknown }>).detail
       const sessionId = detail && typeof detail === 'object' ? detail.sessionId : undefined
@@ -51,6 +60,7 @@ export function apply(ctx: Context): void {
       controller.closeForSession(sessionId)
     }
     window.addEventListener(OPEN_IN_NEW_TAB_EVENT, onOpenInNewTab)
+    window.addEventListener(OPEN_IN_CURRENT_TAB_EVENT, onOpenInCurrentTab)
     window.addEventListener(CLOSE_TAB_EVENT, onCloseTab)
     const status = ctx.inject(['uiSession'], inner => {
       // Early 0.2 exposes the table directly. Later hosts manage it as a separate service.
@@ -104,6 +114,7 @@ export function apply(ctx: Context): void {
     }, TabStrip))
     return () => {
       window.removeEventListener(OPEN_IN_NEW_TAB_EVENT, onOpenInNewTab)
+      window.removeEventListener(OPEN_IN_CURRENT_TAB_EVENT, onOpenInCurrentTab)
       window.removeEventListener(CLOSE_TAB_EVENT, onCloseTab)
       removeTabStrip()
       removeWorkspaceLabel()

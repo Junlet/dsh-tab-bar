@@ -1585,6 +1585,30 @@ test('one tab follows a main conversation and its forks, and a detached branch g
   c.dispose()
 })
 
+test('openInCurrentTab reuses the page on screen instead of growing a tab', () => {
+  const h = host(true, ['root', 'branch', 'other'])
+  h.row('branch', { parentId: 'root' })
+  const c = mount(h)
+  c.open('root')
+  assert.deepEqual(ids(c), ['root'])
+
+  // A Session from another tree takes the active page's slot, not a new tab.
+  c.openInCurrentTab('other')
+  assert.deepEqual(ids(c), ['other'])
+  assert.equal(c.getSnapshot().activeId, 'other')
+
+  // A branch still lands in the same slot; tree grouping stays one page.
+  c.openInCurrentTab('branch')
+  assert.deepEqual(ids(c), ['branch'])
+  assert.equal(c.getSnapshot().activeId, 'branch')
+
+  // Reusing the page that already shows the target only activates it.
+  c.openInCurrentTab('other')
+  assert.deepEqual(ids(c), ['other'])
+  assert.equal(c.getSnapshot().activeId, 'other')
+  c.dispose()
+})
+
 test('a fork whose source tab closed before it finished still opens without restoring the source', () => {
   const h = host(true, ['a', 'b', 'fork'])
   const c = mount(h)
